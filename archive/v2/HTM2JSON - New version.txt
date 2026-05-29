@@ -1,0 +1,1530 @@
+' ============================================================
+
+
+Option Explicit
+
+
+' ============================================================
+'  CONSTANTS - PI Vision canvas
+' ============================================================
+
+Private Const PIV_MAX_WIDTH  As Double = 1667.68
+Private Const PIV_MAX_HEIGHT As Double = 708.66
+Private Const PIV_LEFT       As Double = 11.34
+Private Const PIV_TOP        As Double = 61.23
+Private Const PIV_PARENT_ID  As Long = 4411
+
+Private Const LINE_PERP_BASE  As Double = 1.89
+Private Const LINE_PERP_INC   As Double = 0.38
+Private Const LINE_ALONG_BASE As Double = 0.76
+Private Const LINE_MIN_BOX    As Double = 0.5
+
+' How often to call DoEvents during the element loop.
+Private Const DOEVENTS_EVERY  As Integer = 20
+
+
+' ============================================================
+'  MODULE-LEVEL STATE for recursive traversal
+'  (avoids passing many parameters through recursion stack)
+' ============================================================
+
+Private m_dblScaleRatio  As Double       ' HTM-to-PDIX scale factor
+Private m_dictBehaviors  As Object       ' Dictionary: lcase(id) -> type string
+Private m_arrSymbols()   As String       ' Accumulator for PDIX symbol JSON strings
+Private m_intSymIdx      As Integer      ' Next free slot in m_arrSymbols
+Private m_intProcessed   As Integer      ' Counter for DoEvents / progress
+Private m_intTotalDivs   As Integer      ' Total DIV count for progress bar
+Private m_arrDebugLog()  As String       ' Debug tree-view output
+Private m_intDebugIdx    As Integer      ' Next free slot in debug log
+Private m_blDebugMode    As Boolean      ' True = write debug log file
+Private m_arrMap()       As String       ' HTM id -> PDIX Symbol name mapping
+Private m_intMapIdx      As Integer      ' Next free slot in mapping array
+
+
+' ============================================================
+'  BLOCK 0: MAIN ENTRY POINT
+' ============================================================
+
+Public Sub RunMigration()
+
+    Dim strHtmPath    As String
+    Dim strHtmContent As String
+    Dim objDoc        As Object
+    Dim dictBgData    As Object
+
+    ' -- Disable screen flicker and spurious event firing --
+    Application.ScreenUpdating = False
+    Application.EnableEvents = False
+    Application.StatusBar = "Reading HTM file..."
+
+    On Error GoTo ErrHandler
+
+    ' -- Toggle debug mode (set True to write TreeView log) --
+    m_blDebugMode = True
+
+    ' -- Step 1: Load HTM file --
+    strHtmContent = ReadHtmFile(strHtmPath)
+    If strHtmContent = "" Then GoTo Cleanup
+
+    ' -- Step 2: Pre-parse behavior types from raw HTML --
+    Application.StatusBar = "Pre-parsing behavior types..."
+    Set m_dictBehaviors = PreParseBehaviors(strHtmContent)
+
+    ' -- Step 3: Parse DOM --
+    Application.StatusBar = "Parsing HTML DOM..."
+    Set objDoc = LoadHtmlDom(strHtmContent)
+    If objDoc Is Nothing Then GoTo Cleanup
+
+    ' -- Step 4: Extract canvas properties --
+    Application.StatusBar = "Reading canvas properties..."
+    Set dictBgData = ParseScreenDom(objDoc)
+
+    ' -- Step 5: Calculate scale ratio --
+    CalculateScaleRatio dictBgData
+
+    ' -- Step 6: Recursive traversal from id="Page" --
+    Application.StatusBar = "Traversing DOM tree..."
+    TraverseFromPage objDoc
+
+    ' -- Step 7: Write PDIX file --
+    Application.StatusBar = "Writing .pdix file..."
+    WritePdixFileV4 dictBgData, strHtmPath
+
+    ' -- Step 8: Write mapping file (HTM id -> PDIX Symbol name) --
+    Application.StatusBar = "Writing mapping file..."
+    WriteMappingFile strHtmPath
+
+    ' -- Step 9: Write debug log (if enabled) --
+    If m_blDebugMode Then WriteDebugLog strHtmPath
+
+    ' -- Release DOM after all data has been read --
+    Set objDoc = Nothing
+
+    Application.StatusBar = "Done."
+
+Cleanup:
+    Application.ScreenUpdating = True
+    Application.EnableEvents = True
+    Application.StatusBar = False
+    ' Clear module-level state
+    Set m_dictBehaviors = Nothing
+    Erase m_arrSymbols
+    Erase m_arrDebugLog
+    Erase m_arrMap
+    Exit Sub
+
+ErrHandler:
+    Application.ScreenUpdating = True
+    Application.EnableEvents = True
+    Application.StatusBar = False
+    Set m_dictBehaviors = Nothing
+    MsgBox "Error " & Err.Number & ": " & Err.Description, _
+           vbCritical, "Migration failed"
+End Sub
+
+
+' ============================================================
+'  BLOCK 1: HTM FILE LOADING
+' ============================================================
+
+Public Function ReadHtmFile(Optional ByRef outPath As String = "") As String
+
+    Dim objFso As Object
+    Dim objTs  As Object
+    Dim objFd  As FileDialog
+ 
+ ' Show Windows File Dialog
+    Set objFd = Application.FileDialog(msoFileDialogFilePicker)
+    With objFd
+        .Title = "Select DCS TM screen"
+        .Filters.Clear
+        .Filters.Add "HTM files", "*.htm;*.html"
+        .Filters.Add "All fies", "*.*"
+        .AllowMultiSelect = False
+        If .Show = False Then ReadHtmFile = "": Exit Function ' Cancelled
+        outPath = .SelectedItems(1)  ' Remember path
+    End With
+
+ ' Create File
+    Set objFso = CreateObject("Scripting.FileSystemObject")
+    If Not objFso.FileExists(outPath) Then
+        MsgBox "File not found: " & outPath, vbCritical, "Error"
+        ReadHtmFile = ""
+        GoTo CleanupRead
+    End If
+ ' Opne File
+    Set objTs = objFso.OpenTextFile(outPath, 1, False, -2)    ' -2 = CP1250
+    ReadHtmFile = objTs.ReadAll ' Read file as one variable
+    objTs.Close
+
+CleanupRead:
+    Set objTs = Nothing
+    Set objFso = Nothing
+End Function
+
+
+' ============================================================
+'  BLOCK 2: DOM PARSING
+' ============================================================
+
+Private Function LoadHtmlDom(ByVal strHtml As String) As Object
+
+    Dim objDoc As Object
+    On Error GoTo ErrHandler
+
+    Set objDoc = CreateObject("htmlfile") ' Create document
+    objDoc.Open
+    objDoc.Write strHtml ' Fill text to file
+    objDoc.Close
+
+    Set LoadHtmlDom = objDoc
+    Exit Function
+
+ErrHandler:
+    MsgBox "MSHTML DOM parser failed." & vbCrLf & Err.Description, _
+           vbCritical, "Error"
+    Set LoadHtmlDom = Nothing
+End Function
+
+
+Private Function GetElementStyle(ByVal objEl As Object, _
+                                  ByVal strProp As String) As String
+    Dim strVal As String
+    On Error Resume Next
+    strVal = objEl.Style.getPropertyValue(strProp)
+    On Error GoTo 0
+    If Trim(strVal) = "" Then
+        On Error Resume Next
+        strVal = objEl.currentStyle.getAttribute(strProp)
+        On Error GoTo 0
+    End If
+    GetElementStyle = Trim(strVal)
+End Function
+
+
+Private Function GetElementAttribute(ByVal objEl As Object, _
+                                      ByVal strAttr As String) As String
+    Dim strVal As String
+    On Error Resume Next
+    strVal = objEl.getAttribute(strAttr)
+    On Error GoTo 0
+    GetElementAttribute = Trim(strVal)
+End Function
+
+
+Public Function ParseScreenDom(ByVal objDoc As Object) As Object
+
+    Dim objBg      As Object
+    Dim objPage    As Object
+    Dim dictResult As Object
+
+    Set dictResult = CreateObject("Scripting.Dictionary")
+
+    Set objBg = objDoc.getElementById("Background")
+    If objBg Is Nothing Then
+        MsgBox "Element id=Background not found.", vbExclamation, "Warning"
+        Set ParseScreenDom = dictResult: Exit Function
+    End If
+
+    dictResult("background-color") = GetElementStyle(objBg, "background-color")
+    dictResult("background-image") = GetElementStyle(objBg, "background-image")
+    dictResult("position") = GetElementStyle(objBg, "position")
+
+    Set objPage = objDoc.getElementById("Page")
+    If objPage Is Nothing Then
+        MsgBox "Element id=Page not found.", vbExclamation, "Warning"
+        Set ParseScreenDom = dictResult: Exit Function
+    End If
+
+    dictResult("width") = GetElementStyle(objPage, "width")
+    dictResult("height") = GetElementStyle(objPage, "height")
+    dictResult("left") = GetElementStyle(objPage, "left")
+    dictResult("top") = GetElementStyle(objPage, "top")
+
+    Set ParseScreenDom = dictResult
+End Function
+
+
+' ============================================================
+'  BLOCK 2a: PRE-PARSE BEHAVIOR
+' ============================================================
+' MSHTML (CreateObject("htmlfile")) strips the proprietary
+' BEHAVIOR: url(#HDXVectorFactory#...) CSS token during parsing.
+' This function scans the raw HTML string BEFORE DOM load to
+' build a Dictionary mapping lowercase element id -> type string.
+'
+' Returns Dictionary with entries like:
+'   "line001"     -> "line"
+'   "polyline005" -> "polyline"
+'   "rect012"     -> "rect"
+'   "oval003"     -> "oval"
+' ============================================================
+
+Private Function PreParseBehaviors(ByVal strHtml As String) As Object
+
+    Dim dictResult  As Object
+    Dim lngPos      As Long
+    Dim lngTagStart As Long
+    Dim lngTagEnd   As Long
+    Dim strTagChunk As String
+    Dim strElemId   As String
+    Dim strType     As String
+
+    Set dictResult = CreateObject("Scripting.Dictionary")
+    lngPos = 1
+
+    Do
+        ' Find next opening <div tag
+        lngTagStart = InStr(lngPos, strHtml, "<div", vbTextCompare)
+        If lngTagStart = 0 Then Exit Do
+
+        ' Find the closing > of this tag
+        lngTagEnd = InStr(lngTagStart + 4, strHtml, ">")
+        If lngTagEnd = 0 Then Exit Do
+
+        ' Extract the tag content between <div and >
+        strTagChunk = Mid(strHtml, lngTagStart, lngTagEnd - lngTagStart + 1)
+
+        ' Extract id from tag
+        strElemId = ExtractAttrFromTag(strTagChunk, "id")
+
+        If strElemId <> "" Then
+            ' Detect behavior type from tag content.
+            ' Order matters: polyline BEFORE line == line is substring of polyline.
+            strType = DetectBehaviorType(strTagChunk)
+
+            If strType <> "" Then
+                If Not dictResult.Exists(LCase(strElemId)) Then
+                    dictResult.Add LCase(strElemId), strType
+                End If
+            End If
+        End If
+
+        lngPos = lngTagEnd + 1
+    Loop
+
+    Set PreParseBehaviors = dictResult
+End Function
+
+
+' --------------------------------------------------------------
+'  ExtractAttrFromTag
+'  Extracts the value of an attribute from an HTML tag string.
+'  Example: ExtractAttrFromTag("<div id=""line001"" ..>", "id")
+'           returns "line001"
+' --------------------------------------------------------------
+Private Function ExtractAttrFromTag(ByVal strTag As String, _
+                                     ByVal strAttr As String) As String
+
+    Dim lngStart  As Long
+    Dim lngQuote1 As Long
+    Dim lngQuote2 As Long
+    Dim strSearch As String
+
+    ' Search for: attr="  or  attr='
+    strSearch = LCase(strAttr) & "="""
+    lngStart = InStr(1, LCase(strTag), strSearch)
+
+    If lngStart = 0 Then
+        ' Try single quotes
+        strSearch = LCase(strAttr) & "='"
+        lngStart = InStr(1, LCase(strTag), strSearch)
+        If lngStart = 0 Then
+            ExtractAttrFromTag = ""
+            Exit Function
+        End If
+        lngQuote1 = lngStart + Len(strSearch)
+        lngQuote2 = InStr(lngQuote1, strTag, "'")
+    Else
+        lngQuote1 = lngStart + Len(strSearch)
+        lngQuote2 = InStr(lngQuote1, strTag, """")
+    End If
+
+    If lngQuote2 = 0 Then
+        ExtractAttrFromTag = ""
+        Exit Function
+    End If
+
+    ExtractAttrFromTag = Mid(strTag, lngQuote1, lngQuote2 - lngQuote1)
+End Function
+
+
+' --------------------------------------------------------------
+'  DetectBehaviorType
+'  Examines a raw HTML tag chunk for BEHAVIOR: url(#HDX...#type)
+'  Returns: "line", "polyline", "rect", "oval", "roundrect",
+'           "text", "polygon", "arc", "image", "value" or ""
+'
+'  CRITICAL: polyline must be checked BEFORE line because
+'  "line" is a substring of "polyline".
+' --------------------------------------------------------------
+Private Function DetectBehaviorType(ByVal strTag As String) As String
+
+    Dim strLow As String
+    strLow = LCase(strTag)
+
+    
+    If InStr(strLow, "#polyline") > 0 Then
+        DetectBehaviorType = "polyline"
+    ElseIf InStr(strLow, "#line") > 0 Then
+        DetectBehaviorType = "line"
+    ElseIf InStr(strLow, "#roundrect") > 0 Then
+        DetectBehaviorType = "roundrect"
+    ElseIf InStr(strLow, "#rect") > 0 Then
+        DetectBehaviorType = "rect"
+    ElseIf InStr(strLow, "#oval") > 0 Then
+        DetectBehaviorType = "oval"
+    ElseIf InStr(strLow, "#polygon") > 0 Then
+        DetectBehaviorType = "polygon"
+    ElseIf InStr(strLow, "#arc") > 0 Then
+        DetectBehaviorType = "arc"
+    ElseIf InStr(strLow, "#text") > 0 Then
+        DetectBehaviorType = "text"
+    Else
+        DetectBehaviorType = ""
+    End If
+End Function
+
+
+' ============================================================
+'  BLOCK 2b: SCALE RATIO CALCULATION
+' ============================================================
+
+Private Sub CalculateScaleRatio(ByVal dictBgData As Object)
+
+    Dim strRawW As String
+    Dim strRawH As String
+    Dim dblHtmW As Double
+    Dim dblHtmH As Double
+    Dim dblScaleX As Double
+    Dim dblScaleY As Double
+
+    strRawW = Trim(Replace(SafeGet(dictBgData, "width"), "px", ""))
+    strRawH = Trim(Replace(SafeGet(dictBgData, "height"), "px", ""))
+
+    If strRawW = "" Then strRawW = "1667.68"
+    If strRawH = "" Then strRawH = "708.66"
+
+    dblHtmW = CDbl(strRawW)
+    dblHtmH = CDbl(strRawH)
+
+    dblScaleX = PIV_MAX_WIDTH / dblHtmW
+    dblScaleY = PIV_MAX_HEIGHT / dblHtmH
+
+    m_dblScaleRatio = IIf(dblScaleX < dblScaleY, dblScaleX, dblScaleY)
+End Sub
+
+
+' ============================================================
+'  BLOCK 2c: RECURSIVE DOM TRAVERSAL
+' ============================================================
+
+' --------------------------------------------------------------
+'  TraverseFromPage
+'  Entry point: finds id="Page", pre-allocates arrays, then
+'  starts recursive walk on Page's DIV children.
+'  Page itself is NOT traversed as a symbol — it is always
+'  built separately.
+' --------------------------------------------------------------
+Private Sub TraverseFromPage(ByVal objDoc As Object)
+
+    Dim objPage    As Object
+    Dim objAllDivs As Object
+    Dim intChildIdx As Integer
+    Dim objChild   As Object
+    Dim strChildTag As String
+
+    Set objPage = objDoc.getElementById("Page")
+    If objPage Is Nothing Then
+        MsgBox "Element id=Page not found. Cannot traverse.", _
+               vbCritical, "Error"
+        Exit Sub
+    End If
+
+    ' Count total DIVs for progress bar
+    Set objAllDivs = objDoc.getElementsByTagName("div")
+    m_intTotalDivs = objAllDivs.Length
+    Set objAllDivs = Nothing
+
+    ' Pre-allocate symbol array (generous size, trimmed later)
+    ReDim m_arrSymbols(m_intTotalDivs + 10)
+    m_intSymIdx = 1          ' Symbol0 is reserved for background
+    m_intProcessed = 0
+
+    ' Pre-allocate mapping array
+    ReDim m_arrMap(m_intTotalDivs + 10)
+    m_intMapIdx = 0
+    MapAdd "(background)", "Symbol0", "rectangle", "OK"
+
+    ' Pre-allocate debug log array
+    If m_blDebugMode Then
+        ReDim m_arrDebugLog(m_intTotalDivs * 2)
+        m_intDebugIdx = 0
+        DebugLogAdd 0, "PAGE", "root", "---", "---", "---"
+    End If
+
+    ' Start recursive walk on each DIV child of Page.
+    ' Default inherited properties: no color, width=1, no fill.
+    For intChildIdx = 0 To objPage.Children.Length - 1
+        Set objChild = objPage.Children(intChildIdx)
+        strChildTag = ""
+        On Error Resume Next
+        strChildTag = UCase(objChild.tagName)
+        On Error GoTo 0
+
+        If strChildTag = "DIV" Then
+            TraverseNode objChild, "", 1#, "", 0#, 1
+        End If
+    Next intChildIdx
+
+    ' Trim unused slots
+    If m_intSymIdx > 0 Then
+        ReDim Preserve m_arrSymbols(m_intSymIdx - 1)
+    Else
+        ReDim m_arrSymbols(0)
+        m_arrSymbols(0) = ""
+    End If
+
+    If m_blDebugMode And m_intDebugIdx > 0 Then
+        ReDim Preserve m_arrDebugLog(m_intDebugIdx - 1)
+    End If
+
+    ' Trim mapping array
+    If m_intMapIdx > 0 Then
+        ReDim Preserve m_arrMap(m_intMapIdx - 1)
+    End If
+End Sub
+
+
+' --------------------------------------------------------------
+'  TraverseNode  (core recursive function)
+'
+'  For each DOM element:
+'    1. Read own properties from hdxproperties
+'    2. Merge with inherited (own overrides inherited if present)
+'    3. Count DIV children
+'    4. If 0 DIV children => LEAF => convert to PDIX symbol
+'    5. If 1+ DIV children => CONTAINER => recurse with merged props
+'
+'  Parameters:
+'    objEl            - current DOM element
+'    strInhLineColor  - inherited line color (rgba string or "")
+'    dblInhLineWidth  - inherited line width (>0)
+'    strInhFillColor  - inherited fill color (rgba string or "")
+'    dblInhRotation   - inherited rotation angle in degrees
+'    intDepth         - nesting depth (for debug log indentation)
+' --------------------------------------------------------------
+Private Sub TraverseNode(ByVal objEl As Object, _
+                          ByVal strInhLineColor As String, _
+                          ByVal dblInhLineWidth As Double, _
+                          ByVal strInhFillColor As String, _
+                          ByVal dblInhRotation As Double, _
+                          ByVal intDepth As Integer)
+
+    Dim strElemId       As String
+    Dim strHdx          As String
+    Dim strOwnLineColor As String
+    Dim strOwnFillColor As String
+    Dim strOwnLineWidth As String
+    Dim strOwnRotation  As String
+    Dim strMrgLineColor As String  ' Merged line color
+    Dim dblMrgLineWidth As Double  ' Merged line width
+    Dim strMrgFillColor As String  ' Merged fill color
+    Dim dblMrgRotation  As Double  ' Merged rotation
+    Dim intDivChildren  As Integer ' Count of DIV children
+    Dim intChildIdx     As Integer
+    Dim objChild        As Object
+    Dim strChildTag     As String
+    Dim strElemType     As String  ' From PreParseBehaviors dictionary
+    Dim strSymJson      As String  ' PDIX symbol JSON string
+
+    ' -- Read element id --
+    strElemId = LCase(Trim(GetElementAttribute(objEl, "id")))
+
+    ' -- Read hdxproperties --
+    strHdx = GetElementAttribute(objEl, "hdxproperties")
+
+    ' -- Read own properties from hdxproperties --
+    strOwnLineColor = ParseHdxProperty(strHdx, "LineColor")
+    strOwnFillColor = ParseHdxProperty(strHdx, "FillColor")
+    strOwnLineWidth = ParseHdxProperty(strHdx, "LineWidth")
+    strOwnRotation = ParseHdxProperty(strHdx, "Rotation")
+
+    ' -- Merge: own value overrides inherited --
+    ' LineColor
+    If strOwnLineColor <> "" Then
+        strMrgLineColor = NormalizeColorToRgba(strOwnLineColor)
+    Else
+        strMrgLineColor = strInhLineColor
+    End If
+
+    ' LineWidth
+    If strOwnLineWidth <> "" And IsNumeric(strOwnLineWidth) Then
+        dblMrgLineWidth = CDbl(strOwnLineWidth)
+    Else
+        dblMrgLineWidth = dblInhLineWidth
+    End If
+    If dblMrgLineWidth < 1 Then dblMrgLineWidth = 1
+
+    ' FillColor
+    If strOwnFillColor <> "" Then
+        strMrgFillColor = NormalizeColorToRgba(strOwnFillColor)
+    Else
+        strMrgFillColor = strInhFillColor
+    End If
+
+    ' Rotation (accumulates, does not override)
+    dblMrgRotation = dblInhRotation
+    If strOwnRotation <> "" And IsNumeric(strOwnRotation) Then
+        dblMrgRotation = dblMrgRotation + CDbl(strOwnRotation)
+    End If
+
+    ' -- Count DIV children to decide leaf vs container --
+    intDivChildren = CountDivChildren(objEl)
+
+    ' -- Look up element type from pre-parsed behaviors --
+    strElemType = ""
+    If strElemId <> "" Then
+        If m_dictBehaviors.Exists(strElemId) Then
+            strElemType = m_dictBehaviors(strElemId)
+        End If
+    End If
+
+    ' -- Fallback: detect type from id prefix --
+    ' Some HTM files define BEHAVIOR via CSS class in <style> block
+    ' instead of inline style, so PreParseBehaviors finds nothing.
+    ' Honeywell DCS consistently names elements: line001, polyline005,
+    ' rect012, oval003, polygon001 etc.  Check prefix as backup.
+    If strElemType = "" And strElemId <> "" Then
+        If Left(strElemId, 8) = "polyline" Then
+            strElemType = "polyline"
+        ElseIf Left(strElemId, 7) = "polygon" Then
+            strElemType = "polygon"
+        ElseIf Left(strElemId, 4) = "line" Then
+            strElemType = "line"
+        ElseIf Left(strElemId, 4) = "rect" Then
+            strElemType = "rect"
+        ElseIf Left(strElemId, 4) = "oval" Then
+            strElemType = "oval"
+        ElseIf Left(strElemId, 3) = "arc" Then
+            strElemType = "arc"
+        End If
+    End If
+
+    ' -- Progress feedback --
+    m_intProcessed = m_intProcessed + 1
+    If (m_intProcessed Mod DOEVENTS_EVERY) = 0 Then
+        Application.StatusBar = "Traversing: " & m_intProcessed & _
+                                " / " & m_intTotalDivs & _
+                                "  (symbols: " & m_intSymIdx & ")"
+        DoEvents
+    End If
+
+    ' -- Debug log entry --
+    If m_blDebugMode Then
+        DebugLogAdd intDepth, strElemId, strElemType, _
+                    IIf(strMrgLineColor <> "", strMrgLineColor, "(none)"), _
+                    CStr(dblMrgLineWidth), _
+                    IIf(intDivChildren = 0, "LEAF", "CONTAINER(" & intDivChildren & ")")
+    End If
+
+    ' ===========================================================
+    '  LEAF NODE: no DIV children => convert to PDIX symbol
+    ' ===========================================================
+    If intDivChildren = 0 Then
+
+        Select Case strElemType
+            Case "line", "polyline"
+                strSymJson = ConvertLineToSymbol(objEl, m_intSymIdx, _
+                                                 m_dblScaleRatio, _
+                                                 strMrgLineColor, _
+                                                 dblMrgLineWidth)
+                If strSymJson <> "" Then
+                    m_arrSymbols(m_intSymIdx) = strSymJson
+                    MapAdd strElemId, "Symbol" & CStr(m_intSymIdx), strElemType, "OK"
+                    m_intSymIdx = m_intSymIdx + 1
+                Else
+                    MapAdd strElemId, "", strElemType, "EMPTY"
+                End If
+
+            Case "rect", "roundrect", "oval", "polygon", "arc"
+                ' TODO: future version will convert these
+                MapAdd strElemId, "", strElemType, "SKIPPED"
+                If m_blDebugMode Then
+                    DebugLogAdd intDepth + 1, "", "", _
+                        "SKIPPED: " & strElemType & " not yet implemented", "", ""
+                End If
+
+            Case "text"
+                ' TODO: future version
+                MapAdd strElemId, "", strElemType, "SKIPPED"
+                If m_blDebugMode Then
+                    DebugLogAdd intDepth + 1, "", "", _
+                        "SKIPPED: text not yet implemented", "", ""
+                End If
+
+            Case ""
+                ' No behavior detected — check for points as fallback
+                Dim strFallbackPts As String
+                strFallbackPts = ParseHdxProperty(strHdx, "points")
+                If strFallbackPts <> "" Then
+                    strSymJson = ConvertLineToSymbol(objEl, m_intSymIdx, _
+                                                     m_dblScaleRatio, _
+                                                     strMrgLineColor, _
+                                                     dblMrgLineWidth)
+                    If strSymJson <> "" Then
+                        m_arrSymbols(m_intSymIdx) = strSymJson
+                        MapAdd strElemId, "Symbol" & CStr(m_intSymIdx), "(points)", "FALLBACK"
+                        m_intSymIdx = m_intSymIdx + 1
+                    End If
+                End If
+
+            Case Else
+                ' Unknown type, skip
+        End Select
+
+        Exit Sub   ' Leaf nodes have no children to recurse into
+    End If
+
+    ' ===========================================================
+    '  CONTAINER NODE: has DIV children => recurse
+    ' ===========================================================
+    For intChildIdx = 0 To objEl.Children.Length - 1
+        Set objChild = objEl.Children(intChildIdx)
+        strChildTag = ""
+        On Error Resume Next
+        strChildTag = UCase(objChild.tagName)
+        On Error GoTo 0
+
+        If strChildTag = "DIV" Then
+            TraverseNode objChild, strMrgLineColor, dblMrgLineWidth, _
+                         strMrgFillColor, dblMrgRotation, intDepth + 1
+        End If
+    Next intChildIdx
+End Sub
+
+
+' --------------------------------------------------------------
+'  CountDivChildren
+'  Returns the number of direct DIV children of an element.
+'  Non-DIV children (P, BR, TEXTAREA, SCRIPT) do not count.
+' --------------------------------------------------------------
+Private Function CountDivChildren(ByVal objEl As Object) As Integer
+
+    Dim intCount   As Integer
+    Dim intIdx     As Integer
+    Dim strChildTag As String
+
+    intCount = 0
+
+    On Error Resume Next
+    For intIdx = 0 To objEl.Children.Length - 1
+        strChildTag = UCase(objEl.Children(intIdx).tagName)
+        If strChildTag = "DIV" Then
+            intCount = intCount + 1
+        End If
+    Next intIdx
+    On Error GoTo 0
+
+    CountDivChildren = intCount
+End Function
+
+
+' ============================================================
+'  BLOCK 2d: HDXPROPERTIES PARSER
+' ============================================================
+
+Private Function ParseHdxProperty(ByVal strHdx As String, _
+                                   ByVal strKey As String) As String
+
+    Dim arrPairs() As String
+    Dim intIdx     As Integer
+    Dim lngColon   As Long
+    Dim strK       As String
+
+    If strHdx = "" Then ParseHdxProperty = "": Exit Function
+
+    arrPairs = Split(strHdx, ";")
+    For intIdx = LBound(arrPairs) To UBound(arrPairs)
+        If Trim(arrPairs(intIdx)) <> "" Then
+            lngColon = InStr(arrPairs(intIdx), ":")
+            If lngColon > 0 Then
+                strK = Trim(Left(arrPairs(intIdx), lngColon - 1))
+                If LCase(strK) = LCase(strKey) Then
+                    ParseHdxProperty = Trim(Mid(arrPairs(intIdx), lngColon + 1))
+                    Exit Function
+                End If
+            End If
+        End If
+    Next intIdx
+
+    ParseHdxProperty = ""
+End Function
+
+
+' ============================================================
+'  BLOCK 2e: POSITION HELPERS
+' ============================================================
+
+Private Sub GetPosRelativePage(ByVal objEl As Object, _
+                                ByRef dblLeft As Double, _
+                                ByRef dblTop As Double)
+
+    Dim objCurr     As Object
+    Dim objParent   As Object
+    Dim strId       As String
+    Dim strTag      As String
+    Dim strStyle    As String
+    Dim strHdx      As String
+    Dim dblElLeft   As Double
+    Dim dblElTop    As Double
+    Dim dblParW     As Double
+    Dim dblParH     As Double
+
+    dblLeft = 0
+    dblTop = 0
+    Set objCurr = objEl
+
+    Do While Not objCurr Is Nothing
+
+        strId = ""
+        On Error Resume Next: strId = CStr(objCurr.getAttribute("id")): On Error GoTo 0
+        If LCase(strId) = "page" Then Exit Do
+
+        strTag = ""
+        On Error Resume Next: strTag = CStr(objCurr.tagName): On Error GoTo 0
+        If LCase(strTag) = "body" Or LCase(strTag) = "html" Then Exit Do
+
+        strStyle = LCase(GetElementAttribute(objCurr, "style"))
+
+        dblElLeft = ParseStylePx(strStyle, "left")
+        dblElTop = ParseStylePx(strStyle, "top")
+
+        If IsStylePercent(strStyle, "left") Or IsStylePercent(strStyle, "top") Then
+            Set objParent = Nothing
+            On Error Resume Next
+            Set objParent = objCurr.ParentNode
+            On Error GoTo 0
+
+            If Not objParent Is Nothing Then
+                strHdx = GetElementAttribute(objParent, "hdxproperties")
+                dblParW = 1
+                dblParH = 1
+                If IsNumeric(ParseHdxProperty(strHdx, "Width")) Then _
+                    dblParW = CDbl(ParseHdxProperty(strHdx, "Width"))
+                If IsNumeric(ParseHdxProperty(strHdx, "Height")) Then _
+                    dblParH = CDbl(ParseHdxProperty(strHdx, "Height"))
+
+                If IsStylePercent(strStyle, "left") Then
+                    dblElLeft = (dblElLeft / 100#) * dblParW
+                End If
+                If IsStylePercent(strStyle, "top") Then
+                    dblElTop = (dblElTop / 100#) * dblParH
+                End If
+            End If
+        End If
+
+        dblLeft = dblLeft + dblElLeft
+        dblTop = dblTop + dblElTop
+
+        Set objParent = Nothing
+        On Error Resume Next
+        Set objParent = objCurr.ParentNode
+        On Error GoTo 0
+
+        Set objCurr = objParent
+    Loop
+End Sub
+
+
+Private Function ParseStylePx(ByVal strStyle As String, _
+                               ByVal strProp As String) As Double
+
+    Dim lngStart  As Long
+    Dim lngEnd    As Long
+    Dim strVal    As String
+    Dim strCh     As String
+
+    lngStart = InStr(strStyle, strProp & ":")
+    If lngStart = 0 Then ParseStylePx = 0: Exit Function
+
+    lngStart = lngStart + Len(strProp) + 1
+
+    Do While lngStart <= Len(strStyle) And _
+             Mid(strStyle, lngStart, 1) = " "
+        lngStart = lngStart + 1
+    Loop
+
+    lngEnd = lngStart
+    Do While lngEnd <= Len(strStyle)
+        strCh = Mid(strStyle, lngEnd, 1)
+        If strCh >= "0" And strCh <= "9" Then
+            lngEnd = lngEnd + 1
+        ElseIf strCh = "." Or strCh = "-" Then
+            lngEnd = lngEnd + 1
+        Else
+            Exit Do
+        End If
+    Loop
+
+    strVal = Trim(Mid(strStyle, lngStart, lngEnd - lngStart))
+    If IsNumeric(strVal) Then
+        ParseStylePx = CDbl(strVal)
+    Else
+        ParseStylePx = 0
+    End If
+End Function
+
+
+Private Function IsStylePercent(ByVal strStyle As String, _
+                                 ByVal strProp As String) As Boolean
+
+    Dim lngStart    As Long
+    Dim strFragment As String
+
+    lngStart = InStr(strStyle, strProp & ":")
+    If lngStart = 0 Then IsStylePercent = False: Exit Function
+
+    strFragment = Mid(strStyle, lngStart, Len(strProp) + 20)
+    IsStylePercent = (InStr(strFragment, "%") > 0)
+End Function
+
+
+' ============================================================
+'  BLOCK 3: .pdix FILE OUTPUT
+' ============================================================
+
+Public Sub WritePdixFileV4(ByVal dictBgData As Object, _
+                            ByVal strSourceHtmPath As String)
+
+    Dim objFso          As Object
+    Dim objTs           As Object
+    Dim strPdixFilePath As String
+    Dim strBaseName     As String
+    Dim strOutputDir    As String
+    Dim strPdixContent  As String
+
+    Set objFso = CreateObject("Scripting.FileSystemObject")
+
+    strBaseName = objFso.GetBaseName(strSourceHtmPath)
+    strOutputDir = objFso.GetParentFolderName(strSourceHtmPath) & "\Output\"
+
+    CreateFolderRecursive objFso, strOutputDir
+
+    strPdixFilePath = strOutputDir & strBaseName & ".pdix"
+    strPdixContent = BuildPdixV4(dictBgData, strBaseName)
+
+    Set objTs = objFso.OpenTextFile(strPdixFilePath, 2, True, -1)
+    objTs.Write strPdixContent
+    objTs.Close
+
+    MsgBox ".pdix written (" & m_intSymIdx & " symbols migrated):" & _
+           vbCrLf & strPdixFilePath, vbInformation, "Done"
+
+    Set objTs = Nothing
+    Set objFso = Nothing
+End Sub
+
+
+Private Sub CreateFolderRecursive(ByVal objFso As Object, _
+                                   ByVal strFolderPath As String)
+    Dim strClean  As String
+    Dim strParent As String
+
+    strClean = strFolderPath
+    If Right(strClean, 1) = "\" Then strClean = Left(strClean, Len(strClean) - 1)
+    If objFso.FolderExists(strClean) Then Exit Sub
+
+    strParent = objFso.GetParentFolderName(strClean)
+    If strParent = "" Then Exit Sub
+    If Not objFso.FolderExists(strParent) Then CreateFolderRecursive objFso, strParent
+    objFso.CreateFolder strClean
+End Sub
+
+
+' --------------------------------------------------------------
+'  BuildPdix
+'  Assembles the complete PDIX JSON from:
+'    - Symbol0 (background rectangle)
+'    - m_arrSymbols() filled by TraverseNode
+' --------------------------------------------------------------
+Private Function BuildPdixV4(ByVal dictBgData As Object, _
+                              ByVal strDispName As String) As String
+
+    Dim strBgColor     As String
+    Dim strBgColorRgba As String
+    Dim strRawW        As String
+    Dim strRawH        As String
+    Dim dblHtmW        As Double
+    Dim dblHtmH        As Double
+    Dim dblScaledW     As Double
+    Dim dblScaledH     As Double
+    Dim strBgSymbol    As String
+    Dim strSymbolsJson As String
+    Dim arrFinal()     As String
+    Dim intIdx         As Integer
+    Dim intValidCount  As Integer
+
+    strBgColor = SafeGet(dictBgData, "background-color")
+    strRawW = Trim(Replace(SafeGet(dictBgData, "width"), "px", ""))
+    strRawH = Trim(Replace(SafeGet(dictBgData, "height"), "px", ""))
+
+    If strRawW = "" Then strRawW = "1667.68"
+    If strRawH = "" Then strRawH = "708.66"
+    If strBgColor = "" Then strBgColor = "#c0c0c0"
+
+    dblHtmW = CDbl(strRawW)
+    dblHtmH = CDbl(strRawH)
+    dblScaledW = Int(dblHtmW * m_dblScaleRatio)
+    dblScaledH = Int(dblHtmH * m_dblScaleRatio)
+
+    strBgColorRgba = NormalizeColorToRgba(strBgColor)
+
+    ' Build Symbol0 (background)
+    strBgSymbol = BuildBackgroundSymbol(dblScaledW, dblScaledH, strBgColorRgba)
+
+    ' Build final array: Symbol0 + all traversal symbols (skip empty)
+    ' First pass: count valid entries
+    intValidCount = 1  ' Symbol0
+    For intIdx = 0 To m_intSymIdx - 1
+        If m_arrSymbols(intIdx) <> "" Then intValidCount = intValidCount + 1
+    Next intIdx
+
+    ReDim arrFinal(intValidCount - 1)
+    arrFinal(0) = strBgSymbol
+
+    Dim intOut As Integer
+    intOut = 1
+    For intIdx = 0 To m_intSymIdx - 1
+        If m_arrSymbols(intIdx) <> "" Then
+            arrFinal(intOut) = m_arrSymbols(intIdx)
+            intOut = intOut + 1
+        End If
+    Next intIdx
+
+    strSymbolsJson = Join(arrFinal, ",")
+
+    BuildPdixV4 = "{""DatabaseID"":"""",""Identities"":[" & _
+        "{""Identifier"":"""",""Name"":""PIV_PIA_Editors"",""Permission"":1}," & _
+        "{""Identifier"":"""",""Name"":""World"",""Permission"":0}]," & _
+        """Labels"":[],""Display"":{""Symbols"":[" & strSymbolsJson & "]," & _
+        """AttachmentIds"":[],""RequestId"":null,""StartTime"":""*-8h""," & _
+        """EndTime"":""*"",""LegacyDisplay"":null,""EventFramePath"":null," & _
+        """Id"":null,""Name"":""" & strDispName & """," & _
+        """Path"":null,""Owner"":"""",""ReadOnly"":false,""Revision"":0," & _
+        """DisplayProperties"":{""BackgroundColor"":""#000000"",""Calculations"":[]}}," & _
+        """Symbols"":null,""COG"":null,""StorageTypeId"":0," & _
+        """ParentId"":" & CStr(PIV_PARENT_ID) & ",""Attachments"":[]}"
+End Function
+
+
+Private Function BuildBackgroundSymbol(ByVal dblW As Double, _
+                                        ByVal dblH As Double, _
+                                        ByVal strFill As String) As String
+
+    BuildBackgroundSymbol = _
+        "{""Name"":""Symbol0"",""SymbolType"":""rectangle""," & _
+        """Configuration"":{""Left"":" & FmtDbl(PIV_LEFT) & _
+        ",""Top"":" & FmtDbl(PIV_TOP) & _
+        ",""Width"":" & FmtDbl(dblW) & _
+        ",""Height"":" & FmtDbl(dblH) & _
+        ",""Fill"":""" & strFill & """" & _
+        ",""Stroke"":""rgba(0,0,0,1)""" & _
+        ",""StrokeWidth"":1.0,""StrokeStyle"":"""",""Rotation"":0.0}}"
+End Function
+
+
+' ============================================================
+'  BLOCK 3a: LINE/POLYLINE CONVERSION
+'  Now accepts inherited LineColor and LineWidth as parameters.
+'  Own values override inherited when present in hdxproperties.
+' ============================================================
+
+Private Function ConvertLineToSymbol(ByVal objEl As Object, _
+                                      ByVal intSymIdx As Integer, _
+                                      ByVal dblScaleRatio As Double, _
+                                      ByVal strInhLineColor As String, _
+                                      ByVal dblInhLineWidth As Double) As String
+
+    Dim strHdx       As String
+    Dim strPointsRaw As String
+    Dim arrTokens()  As String
+    Dim arrPts()     As String
+    Dim intTokCount  As Integer
+    Dim intPtCount   As Integer
+    Dim dblElLeft    As Double
+    Dim dblElTop     As Double
+    Dim dblElW       As Double
+    Dim dblElH       As Double
+    Dim strLineColor As String
+    Dim dblSW        As Double
+    Dim intArrowType As Integer
+    Dim blArrowStart As Boolean
+    Dim blArrowEnd   As Boolean
+    Dim intIdx       As Integer
+    Dim intTok       As Integer
+
+    strHdx = GetElementAttribute(objEl, "hdxproperties")
+
+    ' -- LineColor: own > inherited > fallback --
+    strLineColor = ParseHdxProperty(strHdx, "LineColor")
+    If strLineColor <> "" Then
+        strLineColor = NormalizeColorToRgba(strLineColor)
+    ElseIf strInhLineColor <> "" Then
+        strLineColor = strInhLineColor
+    Else
+        ' Try FillColor as secondary source
+        strLineColor = ParseHdxProperty(strHdx, "FillColor")
+        If strLineColor <> "" Then
+            strLineColor = NormalizeColorToRgba(strLineColor)
+        Else
+            strLineColor = "rgba(128,128,128,1)"
+        End If
+    End If
+
+    ' -- LineWidth: own > inherited > default 1 --
+    Dim strLW As String
+    strLW = ParseHdxProperty(strHdx, "LineWidth")
+    If strLW <> "" And IsNumeric(strLW) Then
+        dblSW = CDbl(strLW)
+    ElseIf dblInhLineWidth > 0 Then
+        dblSW = dblInhLineWidth
+    Else
+        dblSW = 1#
+    End If
+
+    ' -- Arrows --
+    Dim intEndArrow As Integer, intStartArrow As Integer
+    intEndArrow = 0: intStartArrow = 0
+    On Error Resume Next
+    If IsNumeric(ParseHdxProperty(strHdx, "endarrow")) Then _
+        intEndArrow = CInt(ParseHdxProperty(strHdx, "endarrow"))
+    If IsNumeric(ParseHdxProperty(strHdx, "startarrow")) Then _
+        intStartArrow = CInt(ParseHdxProperty(strHdx, "startarrow"))
+    On Error GoTo 0
+    BuildArrows intEndArrow, intStartArrow, intArrowType, blArrowStart, blArrowEnd
+
+    ' -- Element dimensions from hdxproperties --
+    dblElW = 1: dblElH = 1
+    If IsNumeric(ParseHdxProperty(strHdx, "Width")) Then _
+        dblElW = CDbl(ParseHdxProperty(strHdx, "Width"))
+    If IsNumeric(ParseHdxProperty(strHdx, "Height")) Then _
+        dblElH = CDbl(ParseHdxProperty(strHdx, "Height"))
+    If dblElW < 1 Then dblElW = 1
+    If dblElH < 1 Then dblElH = 1
+
+    ' -- Points --
+    strPointsRaw = ParseHdxProperty(strHdx, "points")
+    If strPointsRaw = "" Then ConvertLineToSymbol = "": Exit Function
+
+    arrTokens = Split(Trim(strPointsRaw), " ")
+    ReDim arrPts(UBound(arrTokens))
+    intTokCount = 0
+    For intTok = LBound(arrTokens) To UBound(arrTokens)
+        If Trim(arrTokens(intTok)) <> "" Then
+            arrPts(intTokCount) = Trim(arrTokens(intTok))
+            intTokCount = intTokCount + 1
+        End If
+    Next intTok
+
+    If intTokCount < 4 Then ConvertLineToSymbol = "": Exit Function
+    ReDim Preserve arrPts(intTokCount - 1)
+    intPtCount = intTokCount \ 2
+
+    GetPosRelativePage objEl, dblElLeft, dblElTop
+
+    ' -- Convert HTM % coords to PDIX global coords --
+    Dim dblPivX() As Double, dblPivY() As Double
+    ReDim dblPivX(intPtCount - 1)
+    ReDim dblPivY(intPtCount - 1)
+
+    For intIdx = 0 To intPtCount - 1
+        Dim dblPctX As Double, dblPctY As Double
+        dblPctX = CDbl(arrPts(intIdx * 2))
+        dblPctY = CDbl(arrPts(intIdx * 2 + 1))
+        dblPivX(intIdx) = PIV_LEFT + (dblElLeft + (dblPctX / 100#) * dblElW) * dblScaleRatio
+        dblPivY(intIdx) = PIV_TOP + (dblElTop + (dblPctY / 100#) * dblElH) * dblScaleRatio
+    Next intIdx
+
+    ' -- Bounding box from point extremes --
+    Dim dblMinX As Double, dblMaxX As Double
+    Dim dblMinY As Double, dblMaxY As Double
+    dblMinX = dblPivX(0): dblMaxX = dblPivX(0)
+    dblMinY = dblPivY(0): dblMaxY = dblPivY(0)
+    For intIdx = 1 To intPtCount - 1
+        If dblPivX(intIdx) < dblMinX Then dblMinX = dblPivX(intIdx)
+        If dblPivX(intIdx) > dblMaxX Then dblMaxX = dblPivX(intIdx)
+        If dblPivY(intIdx) < dblMinY Then dblMinY = dblPivY(intIdx)
+        If dblPivY(intIdx) > dblMaxY Then dblMaxY = dblPivY(intIdx)
+    Next intIdx
+
+    ' -- Margin calculation --
+    Dim dblHalfPerp As Double, dblAlongMarg As Double
+    dblHalfPerp = LINE_PERP_BASE + (dblSW - 1#) * LINE_PERP_INC
+    dblAlongMarg = LINE_ALONG_BASE * dblSW
+
+    Dim dblBLeft As Double, dblBTop As Double
+    Dim dblBW    As Double, dblBH   As Double
+    dblBLeft = dblMinX - dblHalfPerp
+    dblBTop = dblMinY - dblHalfPerp
+    dblBW = (dblMaxX - dblMinX) + 2# * dblHalfPerp
+    dblBH = (dblMaxY - dblMinY) + 2# * dblHalfPerp
+    If dblBW < LINE_MIN_BOX Then dblBW = LINE_MIN_BOX
+    If dblBH < LINE_MIN_BOX Then dblBH = LINE_MIN_BOX
+
+    ' -- Build JSON output --
+    Dim strName       As String
+    Dim strArrowsJson As String
+    Dim strBboxFields As String
+    strName = "Symbol" & CStr(intSymIdx)
+    strArrowsJson = BuildArrowsJson(intArrowType, blArrowStart, blArrowEnd)
+    strBboxFields = """Left"":" & FmtDbl(dblBLeft) & _
+                    ",""Top"":" & FmtDbl(dblBTop) & _
+                    ",""Width"":" & FmtDbl(dblBW) & _
+                    ",""Height"":" & FmtDbl(dblBH)
+
+    If intPtCount = 2 Then
+        ' LINE (2 points) -> Points as JSON array
+        Dim dblPt1X As Double, dblPt1Y As Double
+        Dim dblPt2X As Double, dblPt2Y As Double
+        dblPt1X = dblPivX(0) - dblBLeft
+        dblPt1Y = dblPivY(0) - dblBTop
+        dblPt2X = dblPivX(1) - dblBLeft
+        dblPt2Y = dblPivY(1) - dblBTop
+
+        ConvertLineToSymbol = _
+            "{""Name"":""" & strName & """,""SymbolType"":""line""," & _
+            """Configuration"":{" & strBboxFields & _
+            ",""Stroke"":""" & strLineColor & """" & _
+            ",""StrokeWidth"":" & FmtDbl(dblSW) & _
+            ",""StrokeStyle"":""""" & _
+            ",""Rotation"":0.0" & _
+            ",""Fill"":""" & strLineColor & """" & _
+            ",""Points"":[{""X"":" & FmtDbl(dblPt1X) & ",""Y"":" & FmtDbl(dblPt1Y) & "}" & _
+            ",{""X"":" & FmtDbl(dblPt2X) & ",""Y"":" & FmtDbl(dblPt2Y) & "}]" & _
+            ",""Arrows"":" & strArrowsJson & "}}"
+    Else
+        ' POLYLINE (3+ points) -> Points as string "x,y x,y x,y"
+        Dim strPtsStr As String
+        strPtsStr = ""
+        For intIdx = 0 To intPtCount - 1
+            If intIdx > 0 Then strPtsStr = strPtsStr & " "
+            strPtsStr = strPtsStr & _
+                FmtDbl(dblPivX(intIdx) - dblBLeft) & "," & _
+                FmtDbl(dblPivY(intIdx) - dblBTop)
+        Next intIdx
+
+        ConvertLineToSymbol = _
+            "{""Name"":""" & strName & """,""SymbolType"":""polyline""," & _
+            """Configuration"":{" & strBboxFields & _
+            ",""Fill"":""rgba(255,255,255,0)""" & _
+            ",""Stroke"":""" & strLineColor & """" & _
+            ",""StrokeWidth"":" & FmtDbl(dblSW) & _
+            ",""StrokeStyle"":""""" & _
+            ",""Rotation"":0.0" & _
+            ",""Points"":""" & strPtsStr & """" & _
+            ",""Arrows"":" & strArrowsJson & "}}"
+    End If
+End Function
+
+
+' ============================================================
+'  BLOCK 3b: ARROW HELPERS
+' ============================================================
+
+Private Sub BuildArrows(ByVal intEndArrow As Integer, _
+                         ByVal intStartArrow As Integer, _
+                         ByRef intType As Integer, _
+                         ByRef blStart As Boolean, _
+                         ByRef blEnd As Boolean)
+
+    intType = 0: blStart = False: blEnd = False
+    If intEndArrow = 0 And intStartArrow = 0 Then Exit Sub
+
+    If intEndArrow = 1 Or intEndArrow = 2 Then
+        intType = 3: blEnd = True
+    ElseIf intEndArrow = 3 Then
+        intType = 2: blEnd = True
+    End If
+
+    If intStartArrow = 1 Or intStartArrow = 2 Then
+        If intType = 0 Then intType = 2
+        blStart = True
+    ElseIf intStartArrow = 3 Then
+        If intType = 0 Then intType = 3
+        blStart = True
+    End If
+End Sub
+
+
+Private Function BuildArrowsJson(ByVal intType As Integer, _
+                                  ByVal blStart As Boolean, _
+                                  ByVal blEnd As Boolean) As String
+    BuildArrowsJson = "{""Type"":" & CStr(intType) & _
+                      ",""Start"":" & LCase(CStr(blStart)) & _
+                      ",""End"":" & LCase(CStr(blEnd)) & "}"
+End Function
+
+
+' ============================================================
+'  BLOCK 4: HELPERS
+' ============================================================
+
+Private Function HexToRgba(ByVal strHexColor As String) As String
+    Dim strClean As String
+    Dim intR As Integer, intG As Integer, intB As Integer
+
+    strClean = Trim(Replace(strHexColor, "#", ""))
+    If Len(strClean) <> 6 Then
+        HexToRgba = "rgba(192,192,192,1)": Exit Function
+    End If
+
+    intR = CInt("&H" & Mid(strClean, 1, 2))
+    intG = CInt("&H" & Mid(strClean, 3, 2))
+    intB = CInt("&H" & Mid(strClean, 5, 2))
+    HexToRgba = "rgba(" & intR & "," & intG & "," & intB & ",1)"
+End Function
+
+
+Private Function NormalizeColorToRgba(ByVal strColor As String) As String
+    Dim strLow   As String
+    Dim strInner As String
+    Dim arrRGB() As String
+    Dim intR As Integer, intG As Integer, intB As Integer
+
+    strLow = LCase(Trim(strColor))
+
+    If strLow = "transparent" Or strLow = "" Then
+        NormalizeColorToRgba = "rgba(255,255,255,0)": Exit Function
+    End If
+
+    If Left(strLow, 1) = "#" Then
+        NormalizeColorToRgba = HexToRgba(strColor): Exit Function
+    End If
+
+    If Left(strLow, 3) = "rgb" Then
+        strInner = Replace(Replace(Replace(strLow, "rgba(", ""), "rgb(", ""), ")", "")
+        arrRGB = Split(strInner, ",")
+        If UBound(arrRGB) >= 2 Then
+            On Error Resume Next
+            intR = CInt(Trim(arrRGB(0)))
+            intG = CInt(Trim(arrRGB(1)))
+            intB = CInt(Trim(arrRGB(2)))
+            On Error GoTo 0
+            NormalizeColorToRgba = "rgba(" & intR & "," & intG & "," & intB & ",1)"
+        Else
+            NormalizeColorToRgba = "rgba(128,128,128,1)"
+        End If
+        Exit Function
+    End If
+
+    Select Case strLow
+        Case "white": NormalizeColorToRgba = "rgba(255,255,255,1)"
+        Case "black": NormalizeColorToRgba = "rgba(0,0,0,1)"
+        Case "gray", "grey": NormalizeColorToRgba = "rgba(128,128,128,1)"
+        Case "silver": NormalizeColorToRgba = "rgba(192,192,192,1)"
+        Case "red": NormalizeColorToRgba = "rgba(255,0,0,1)"
+        Case "green": NormalizeColorToRgba = "rgba(0,128,0,1)"
+        Case "blue": NormalizeColorToRgba = "rgba(0,0,255,1)"
+        Case "yellow": NormalizeColorToRgba = "rgba(255,255,0,1)"
+        Case "orange": NormalizeColorToRgba = "rgba(255,165,0,1)"
+        Case "purple": NormalizeColorToRgba = "rgba(128,0,128,1)"
+        Case "vbblack": NormalizeColorToRgba = "rgba(0,0,0,1)"
+        Case "vbred": NormalizeColorToRgba = "rgba(255,0,0,1)"
+        Case "vbyellow": NormalizeColorToRgba = "rgba(255,255,0,1)"
+        Case Else: NormalizeColorToRgba = "rgba(128,128,128,1)"
+    End Select
+End Function
+
+
+Private Function FmtDbl(ByVal dbl As Double) As String
+    ' Forces "." as decimal separator regardless of locale (SK uses ",")
+    FmtDbl = Replace(Format(dbl, "0.00"), ",", ".")
+End Function
+
+
+Private Function SafeGet(ByVal dictData As Object, _
+                          ByVal strKey As String) As String
+    If dictData.Exists(strKey) Then
+        SafeGet = dictData(strKey)
+    Else
+        SafeGet = ""
+    End If
+End Function
+
+
+' ============================================================
+'  BLOCK 5: DEBUG LOG
+' ============================================================
+' Writes a TreeView-style text file showing the DOM traversal
+' path, inherited properties, and leaf/container classification.
+' Useful for verifying property inheritance correctness.
+' ============================================================
+
+Private Sub DebugLogAdd(ByVal intDepth As Integer, _
+                         ByVal strId As String, _
+                         ByVal strType As String, _
+                         ByVal strColor As String, _
+                         ByVal strWidth As String, _
+                         ByVal strNodeKind As String)
+
+    Dim strIndent As String
+    Dim strLine   As String
+
+    If Not m_blDebugMode Then Exit Sub
+
+    strIndent = String(intDepth * 2, " ")
+
+    strLine = strIndent
+    If strId <> "" Then
+        strLine = strLine & "[" & strId & "]"
+    Else
+        strLine = strLine & "[???]"
+    End If
+
+    If strType <> "" Then
+        strLine = strLine & " type=" & strType
+    End If
+
+    strLine = strLine & " | color=" & strColor & _
+              " width=" & strWidth & _
+              " | " & strNodeKind
+
+    m_arrDebugLog(m_intDebugIdx) = strLine
+    m_intDebugIdx = m_intDebugIdx + 1
+End Sub
+
+
+Private Sub WriteDebugLog(ByVal strSourceHtmPath As String)
+
+    Dim objFso       As Object
+    Dim objTs        As Object
+    Dim strLogPath   As String
+    Dim strOutputDir As String
+
+    If m_intDebugIdx = 0 Then Exit Sub
+
+    Set objFso = CreateObject("Scripting.FileSystemObject")
+    strOutputDir = objFso.GetParentFolderName(strSourceHtmPath) & "\Output\"
+    CreateFolderRecursive objFso, strOutputDir
+
+    strLogPath = strOutputDir & objFso.GetBaseName(strSourceHtmPath) & _
+                 "_TreeView.txt"
+
+    Set objTs = objFso.OpenTextFile(strLogPath, 2, True, -1)
+    objTs.Write "== DOM TRAVERSAL LOG ==" & vbCrLf & _
+                "Source: " & strSourceHtmPath & vbCrLf & _
+                "Date:   " & Format(Now, "yyyy-mm-dd hh:nn:ss") & vbCrLf & _
+                "Behaviors pre-parsed: " & m_dictBehaviors.Count & vbCrLf & _
+                "Symbols generated:    " & m_intSymIdx & vbCrLf & _
+                "Total DIVs scanned:   " & m_intProcessed & vbCrLf & _
+                String(60, "=") & vbCrLf & vbCrLf
+
+    Dim intIdx As Integer
+    For intIdx = 0 To m_intDebugIdx - 1
+        objTs.Write m_arrDebugLog(intIdx) & vbCrLf
+    Next intIdx
+
+    objTs.Close
+
+    Set objTs = Nothing
+    Set objFso = Nothing
+End Sub
+
+
+' ============================================================
+'  BLOCK 6: HTM ID -> PDIX SYMBOL NAME MAPPING
+' ============================================================
+' Generates a tab-delimited *_Mapping.txt file pairing each
+' HTM element id with its assigned PDIX Symbol name.
+' Openable directly in Excel for testing and cross-referencing.
+' ============================================================
+
+' Records one mapping entry for a leaf element.
+Private Sub MapAdd(ByVal strHtmId As String, _
+                    ByVal strPdixName As String, _
+                    ByVal strType As String, _
+                    ByVal strStatus As String)
+
+    If strPdixName = "" Then strPdixName = "---"
+    If strHtmId = "" Then strHtmId = "(no-id)"
+    If strType = "" Then strType = "(unknown)"
+
+    ' Tab-delimited row: Idx, PDIX name, HTM id, type, status
+    m_arrMap(m_intMapIdx) = CStr(m_intMapIdx) & vbTab & _
+                            strPdixName & vbTab & _
+                            strHtmId & vbTab & _
+                            strType & vbTab & _
+                            strStatus
+
+    m_intMapIdx = m_intMapIdx + 1
+End Sub
+
+
+' Writes *_Mapping.txt to Output folder.
+Private Sub WriteMappingFile(ByVal strSourceHtmPath As String)
+
+    Dim objFso       As Object
+    Dim objTs        As Object
+    Dim strMapPath   As String
+    Dim strOutputDir As String
+    Dim intIdx       As Integer
+    Dim intOK        As Integer
+    Dim intSkipped   As Integer
+    Dim intFallback  As Integer
+    Dim intEmpty     As Integer
+
+    If m_intMapIdx = 0 Then Exit Sub
+
+    Set objFso = CreateObject("Scripting.FileSystemObject")
+    strOutputDir = objFso.GetParentFolderName(strSourceHtmPath) & "\Output\"
+    CreateFolderRecursive objFso, strOutputDir
+
+    strMapPath = strOutputDir & objFso.GetBaseName(strSourceHtmPath) & _
+                 "_Mapping.txt"
+
+    Set objTs = objFso.OpenTextFile(strMapPath, 2, True, -1)
+
+    ' File header
+    objTs.Write "== HTM -> PDIX SYMBOL MAPPING ==" & vbCrLf & _
+                "Source: " & strSourceHtmPath & vbCrLf & _
+                "Date:   " & Format(Now, "yyyy-mm-dd hh:nn:ss") & vbCrLf & _
+                "Total entries: " & m_intMapIdx & vbCrLf & _
+                String(70, "=") & vbCrLf & vbCrLf
+
+    ' Column headers (tab-delimited for Excel)
+    objTs.Write "Idx" & vbTab & _
+                "PDIX_Name" & vbTab & _
+                "HTM_ID" & vbTab & _
+                "Type" & vbTab & _
+                "Status" & vbCrLf
+    objTs.Write String(70, "-") & vbCrLf
+
+    ' Data rows
+    For intIdx = 0 To m_intMapIdx - 1
+        objTs.Write m_arrMap(intIdx) & vbCrLf
+    Next intIdx
+
+    ' Count statuses for summary
+    intOK = 0: intSkipped = 0: intFallback = 0: intEmpty = 0
+    For intIdx = 0 To m_intMapIdx - 1
+        If InStr(m_arrMap(intIdx), vbTab & "OK") > 0 Then intOK = intOK + 1
+        If InStr(m_arrMap(intIdx), "SKIPPED") > 0 Then intSkipped = intSkipped + 1
+        If InStr(m_arrMap(intIdx), "FALLBACK") > 0 Then intFallback = intFallback + 1
+        If InStr(m_arrMap(intIdx), "EMPTY") > 0 Then intEmpty = intEmpty + 1
+    Next intIdx
+
+    ' Summary block
+    objTs.Write vbCrLf & String(70, "=") & vbCrLf
+    objTs.Write "SUMMARY:" & vbCrLf
+    objTs.Write "  OK (migrated):        " & intOK & vbCrLf
+    objTs.Write "  SKIPPED (not yet):    " & intSkipped & vbCrLf
+    objTs.Write "  FALLBACK (by points): " & intFallback & vbCrLf
+    objTs.Write "  EMPTY (no points):    " & intEmpty & vbCrLf
+    objTs.Write "  TOTAL leaf elements:  " & m_intMapIdx & vbCrLf
+
+    objTs.Close
+    Set objTs = Nothing
+    Set objFso = Nothing
+End Sub
+
