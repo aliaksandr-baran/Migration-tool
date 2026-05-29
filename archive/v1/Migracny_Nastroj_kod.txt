@@ -1,0 +1,388 @@
+
+'  Popis  : Migracny nastroj DCS obrazoviek HTM -> .pdix
+
+
+Option Explicit                                    ' Deklaracia vsetkych premennych
+
+
+'  KONSTANTY – PI Vision platno
+
+Private Const PIV_MAX_WIDTH  As Double = 1667.68   ' Maximalna sirka platna v PI Vision
+Private Const PIV_MAX_HEIGHT As Double = 708.66    ' Maximalna vyska platna v PI Vision
+Private Const PIV_LEFT       As Double = 11.34     ' Fixna pozicia X laveho horneho rohu
+Private Const PIV_TOP        As Double = 61.23     ' Fixna pozicia Y laveho horneho rohu
+Private Const PIV_PARENT_ID  As Long = 4411        ' ID rodicovského adresara v PI Vision
+
+
+
+
+'  HLAVNY BOD: spustenie migracie
+
+Public Sub RunMigration()
+
+    Dim htmContent As String                       ' Obsah HTM
+    Dim bgData     As Object                       ' Slovnik s datami
+    Dim htmPath    As String                       ' Cesta k HTM suboru - cez okienko
+
+    ' --  Nacita HTM, htmPath sa naplni --
+    htmContent = ReadHtmFile(htmPath)              ' Dialog vrati obsah aj cestu
+    If htmContent = "" Then Exit Sub               ' Pri ERROR alebo Cancel
+
+    ' -- Parsovanie elementov --
+    Set bgData = ParseObject(htmContent)
+
+    ' -- Vypis .pdix subor do  priecinka \Output\ vedla HTM --
+    WritePdixFile bgData, htmPath
+
+End Sub
+
+
+
+'  BLOK 1: NACITANIE HTM SUBORU
+
+
+Public Function ReadHtmFile(Optional ByRef outPath As String = "") As String
+    ' Otvori dialog, nacita HTM subor a vrati cestu
+
+    Dim fso As Object                              ' FileSystemObject na pracu so subormi
+    Dim ts  As Object                              ' TextStream na citanie suboru
+    Dim fd  As FileDialog                          ' Dialog na vyber suboru
+
+    Set fd = Application.FileDialog(msoFileDialogFilePicker)  ' Vytvor dialog na vyber suboru
+
+    With fd
+        .Title = "Vyberte HTM obrazovku DCS"      ' Nadpis dialogu
+        .Filters.Clear                             ' Vycisti filtre
+        .Filters.Add "HTM subory", "*.htm;*.html" ' Prida filter pre subor
+        .Filters.Add "Vsetky subory", "*.*"        ' Prida filter pre vsetky subory
+        .AllowMultiSelect = False                  ' Vyber jedneho suboru
+
+        If .Show = False Then                      ' Nevybrat subor: Cancel
+            ReadHtmFile = ""                       ' Vrat prazdny string
+            Exit Function
+        End If
+
+        outPath = .SelectedItems(1)                ' Ulozenie cesty k vybranemu suboru
+    End With
+
+    Set fso = CreateObject("Scripting.FileSystemObject")  ' Vytvorenie FileSystemObject
+
+    If Not fso.FileExists(outPath) Then            ' Kontrola subora ci existuje
+        MsgBox "Subor neexistuje: " & outPath, vbCritical, "Chyba"
+        ReadHtmFile = ""
+        GoTo Cleanup                               ' Vycistit objekty
+    End If
+
+    Set ts = fso.OpenTextFile(outPath, 1, False, -2)   ' Otvori subor: 1=citanie, -2=system encoding CP1250
+    ReadHtmFile = ts.ReadAll                       ' Nacitaje cely obsah suboru naraz
+    ts.Close
+
+Cleanup:
+    Set ts = Nothing                               ' Uvolni TextStream objekt
+    Set fso = Nothing                              ' Uvolni FileSystemObject
+End Function
+
+
+
+'  BLOK 2: MIGRACNY BLOK – PARSOVANIE
+' id=Background a Page
+
+Public Function ParseObject(ByVal htmContent As String) As Object
+    ' Najde tag a vytahne jeho CSS vlastnosti do Dictionary
+
+    Dim dict     As Object                         ' Zbierka pre ulozenie CSS vlastnosti
+    Dim blockRaw As String                         ' Prazdny HTML tag backgroundu
+    Dim styleRaw As String                         ' Obsah style atributu
+
+    Set dict = CreateObject("Scripting.Dictionary")  ' Vytvori prazdny slovnik
+
+    Dim posStart As Long                           ' Pozicia z zaciatku tagu
+    Dim posEnd   As Long                           ' Pozicia z konca tagu
+    Dim i        As Long
+  
+    
+    posStart = InStr(1, htmContent, "id=Background", vbTextCompare) ' Hladaj id=Background
+
+
+    If posStart = 0 Then                           ' Ak nenajde, tak vrati prazdny slovnik
+        MsgBox "Element id=Background nebol najdeny.", vbExclamation, "Upozornenie"
+        Set ParseObject = dict
+        Exit Function
+    End If
+
+    
+    For i = posStart To 1 Step -1                  ' Hladajnie spatne zaciatok tagu "<"
+        If Mid(htmContent, i, 1) = "<" Then
+            posStart = i                           ' Ulozenie pozicii
+            Exit For
+        End If
+    Next i
+
+    posEnd = InStr(posStart, htmContent, ">")                         ' Najdie koniec tagu
+    blockRaw = Mid(htmContent, posStart, posEnd - posStart + 1)       ' Vystrihne cely tag
+
+    styleRaw = ExtractAttribute(blockRaw, "style")                    ' Vytiahnni hodnotu "style" atributu
+    styleRaw = LCase(styleRaw)                                        ' Konvertuj na lowercase
+    
+    ' Parsovanie CSS vlastnostej cez slovnik
+    'dict("left") = ParseStyleProp(styleRaw, "left")                          ' Pozicia X
+    'dict("top") = ParseStyleProp(styleRaw, "top")                            ' Pozicia Y
+    'dict("width") = ParseStyleProp(styleRaw, "width")                        ' Sirka
+    'dict("height") = ParseStyleProp(styleRaw, "height")                      ' Vyska
+    dict("background-color") = ParseStyleProp(styleRaw, "background-color")  ' Farba pozadia
+    dict("background-image") = ParseStyleProp(styleRaw, "background-image")  ' Obrazok pozadia
+    dict("position") = ParseStyleProp(styleRaw, "position")                  ' Poziciovanie
+
+    
+    posStart = InStr(1, htmContent, "id=Page", vbTextCompare)
+
+    If posStart = 0 Then
+        MsgBox "Element id=Page nebol najdeny.", vbExclamation, "Upozornenie"
+        Set ParseObject = dict
+        Exit Function
+    End If
+
+    For i = posStart To 1 Step -1                  ' Hlada spatne zaciatok tagu "<"
+        If Mid(htmContent, i, 1) = "<" Then
+            posStart = i
+            Exit For
+        End If
+    Next i
+
+    posEnd = InStr(posStart, htmContent, ">")
+    blockRaw = Mid(htmContent, posStart, posEnd - posStart + 1)
+
+    styleRaw = LCase(ExtractAttribute(blockRaw, "style"))
+
+    dict("width") = ParseStyleProp(styleRaw, "width")     ' Sirka  z id=Page
+    dict("height") = ParseStyleProp(styleRaw, "height")   ' Vyska  z id=Page
+    dict("left") = ParseStyleProp(styleRaw, "left")       ' Pozicia X
+    dict("top") = ParseStyleProp(styleRaw, "top")         ' Pozicia Y
+
+
+    Set ParseObject = dict                     ' Naplneny slovnik
+End Function
+
+' --------------------------------------------------------------
+'  Pomocna funkcia
+'  Vytiahnnie hodnotu atributu z HTM tagu
+' --------------------------------------------------------------
+Private Function ExtractAttribute(ByVal tag As String, ByVal attrName As String) As String
+
+    Dim posA   As Long                             ' Pozicia najdeneho atributu
+    Dim posQ   As Long                             ' Pozicia zaciatku hodnoty
+    Dim posEnd As Long                             ' Pozicia konca hodnoty
+
+    ' Skusa format s uvodzovkami: style="..."
+    posA = InStr(1, tag, attrName & "=""", vbTextCompare)
+
+    If posA > 0 Then                               ' Format najdeny
+        posQ = posA + Len(attrName) + 2            ' Posun za attrName="
+        posEnd = InStr(posQ, tag, """")             ' Uzatvaracia uvodzovka
+        ExtractAttribute = Mid(tag, posQ, posEnd - posQ)   ' Vytiahnnie hodnotu
+        Exit Function
+    End If
+
+    ' Skus format bez uvodzoviek: id=Background
+    posA = InStr(1, tag, attrName & "=", vbTextCompare)
+
+    If posA > 0 Then                               ' Format najdeny
+        posQ = posA + Len(attrName) + 1            ' Posun za attrName=
+        posEnd = InStr(posQ, tag, " ")             ' Hodnota konci medzerou
+        If posEnd = 0 Then posEnd = InStr(posQ, tag, ">")  ' Alebo koncom tagu
+        ExtractAttribute = Mid(tag, posQ, posEnd - posQ)   ' Vytiahnnie hodnotu
+        Exit Function
+    End If
+
+    ExtractAttribute = ""                          ' Ak Atribut neexistuje
+End Function
+
+
+'  Pomocna funkcia
+'  Vytiahnni hodnotu jednej CSS vlastnosti zo style stringu
+
+
+Private Function ParseStyleProp(ByVal styleStr As String, ByVal propName As String) As String
+
+    Dim pattern  As String                         ' Vzor hladania
+    Dim posP     As Long                           ' Pozicia najdenej vlastnosti
+    Dim posColon As Long                           ' Pozicia zaciatku
+    Dim posSemi  As Long                           ' Pozicia konca
+    Dim value    As String                         ' Extrahovana hodnota
+
+    pattern = propName & ":"                       ' Zostavenie vzora
+    posP = InStr(1, styleStr, pattern, vbTextCompare)      ' Hladajnie vlastnosti
+
+    If posP = 0 Then                               ' Ak neexistuje
+        ParseStyleProp = ""
+        Exit Function
+    End If
+
+    posColon = posP + Len(pattern)                 ' Posuva za dvojbodku
+    posSemi = InStr(posColon, styleStr, ";")       ' Hlada nasledujuci strednik
+
+    If posSemi = 0 Then                            ' Posledna vlastnost bez strednika
+        value = Mid(styleStr, posColon)
+    Else
+        value = Mid(styleStr, posColon, posSemi - posColon)
+    End If
+
+    ParseStyleProp = Trim(value)                   ' Vrati hodnotu bez medzier
+End Function
+
+
+
+'  BLOK 3: VYTVORENIE .pdix SUBORU
+
+
+Public Sub WritePdixFile(ByVal bgData As Object, ByVal sourceHtmPath As String)
+    ' Zapise JSON subor do "\Output\" adresara vedla HTM suboru
+
+    Dim fso          As Object                     ' FileSystemObject
+    Dim ts           As Object                     ' TextStream na zapis
+    Dim pdixFilePath As String                     ' Cesta k vystupnemu .pdix suboru
+    Dim baseName     As String                     ' Nazov suboru bez pripony
+    Dim outputDir    As String                     ' Cesta k vystupnemu adresaru
+    Dim pdixContent  As String                     ' Vystupny JSON obsah
+
+    Set fso = CreateObject("Scripting.FileSystemObject")
+
+    baseName = fso.GetBaseName(sourceHtmPath)                          ' Nazov bez pripony
+    outputDir = fso.GetParentFolderName(sourceHtmPath) & "\Output\"   ' Adresar \Output\ vedla HTM
+
+    CreateFolderRecursive fso, outputDir           ' Vytvori adresar
+
+    pdixFilePath = outputDir & baseName & ".pdix"  ' Plna cesta vystupneho suboru
+
+    pdixContent = BuildPdix(bgData, baseName)      ' Vola funkciu na zostavenie .pdix suboru
+
+    Set ts = fso.OpenTextFile(pdixFilePath, 2, True, -1)   ' 2=zapis, True=vytvor, -1=Unicode
+    ts.Write pdixContent                           ' Zapis JSON do suboru
+    ts.Close
+
+    MsgBox ".pdix zapisany:" & vbCrLf & pdixFilePath, vbInformation, "Hotovo"
+
+    Set ts = Nothing
+    Set fso = Nothing
+End Sub
+
+
+'  Pomocna funkcia:
+'  Vytvori celu cestu adresarov
+
+
+Private Sub CreateFolderRecursive(ByVal fso As Object, ByVal folderPath As String)
+
+    Dim cleanPath  As String                       ' Cesta bez trailing backslash
+    Dim parentPath As String                       ' Nadriadeny adresar
+
+    cleanPath = folderPath
+    If Right(cleanPath, 1) = "\" Then              ' Odstranuje posledny backslash
+        cleanPath = Left(cleanPath, Len(cleanPath) - 1)
+    End If
+
+    If fso.FolderExists(cleanPath) Then Exit Sub   ' Ak Adresar uz existuje – koniec
+
+    parentPath = fso.GetParentFolderName(cleanPath)  ' Ziskava nadriadeny adresar
+
+    If parentPath = "" Then Exit Sub               ' Sme na koreni disku – dalej nejdeme
+
+    If Not fso.FolderExists(parentPath) Then       ' Ak nadradeny neexistuje
+        CreateFolderRecursive fso, parentPath
+    End If
+
+    fso.CreateFolder cleanPath                     ' Vytvora aktualny adresar
+End Sub
+
+
+'  Pomocna funkcia: BuildPdix
+'  Zostavanie kompletneho .pdix JSON string podla vlastnostej
+
+Private Function BuildPdix(ByVal bgData As Object, ByVal displayName As String) As String
+
+    ' -- Definicia premenych --
+    Dim bgColor     As String
+    Dim bgColorRgba As String
+    Dim htmW        As Double
+    Dim htmH        As Double
+    Dim scaledW     As Double
+    Dim scaledH     As Double
+    Dim scaleX      As Double
+    Dim scaleY      As Double
+    Dim scaleRatio  As Double
+    Dim posW        As String
+    Dim posH        As String
+
+    bgColor = SafeGet(bgData, "background-color")
+    posW = Trim(Replace(SafeGet(bgData, "width"), "px", ""))
+    posH = Trim(Replace(SafeGet(bgData, "height"), "px", ""))
+
+    If posW = "" Then posW = "1667.68" ' Startovacie body a farba
+    If posH = "" Then posH = "708.66"
+    If bgColor = "" Then bgColor = "#c0c0c0"
+
+    htmW = CDbl(posW)
+    htmH = CDbl(posH)
+    scaleX = PIV_MAX_WIDTH / htmW
+    scaleY = PIV_MAX_HEIGHT / htmH
+    scaleRatio = IIf(scaleX < scaleY, scaleX, scaleY)
+    scaledW = Int(htmW * scaleRatio)
+    scaledH = Int(htmH * scaleRatio)
+    bgColorRgba = HexToRgba(bgColor)
+
+    ' -- Template – hodnoty su ako {PLACEHOLDER} --
+    Dim t As String
+    t = "{""DatabaseID"":"""",""Identities"":[{""Identifier"":"""",""Name"":""PIV_PIA_Editors"",""Permission"":1},{""Identifier"":"""",""Name"":""World"",""Permission"":0}],""Labels"":[],""Display"":{""Symbols"":[{""Name"":""Symbol0"",""SymbolType"":""rectangle"",""Configuration"":{""Left"":{LEFT},""Top"":{TOP},""Width"":{WIDTH},""Height"":{HEIGHT},""Fill"":""{FILL}"",""Stroke"":""rgba(0,0,0,1)"",""StrokeWidth"":1.0,""StrokeStyle"":"""",""Rotation"":0.0}}],""AttachmentIds"":[],""RequestId"":null,""StartTime"":""*-8h"",""EndTime"":""*"",""LegacyDisplay"":null,""EventFramePath"":null,""Id"":null,""Name"":""{NAME}"",""Path"":null,""Owner"":"""",""ReadOnly"":false,""Revision"":0,""DisplayProperties"":{""BackgroundColor"":""#000000"",""Calculations"":[]}},""Symbols"":null,""COG"":null,""StorageTypeId"":0,""ParentId"":{PARENTID},""Attachments"":[]}"
+
+    ' -- Nahradza placeholdery hodnotami --
+    t = Replace(t, "{LEFT}", CStr(PIV_LEFT))           ' Pozicia X
+    t = Replace(t, "{TOP}", CStr(PIV_TOP))             ' Pozicia Y
+    t = Replace(t, "{WIDTH}", CStr(scaledW))           ' Vyskalovana sirka
+    t = Replace(t, "{HEIGHT}", CStr(scaledH))          '             vyska
+    t = Replace(t, "{FILL}", bgColorRgba)              ' Farba pozadia
+    t = Replace(t, "{NAME}", displayName)              ' Nazov obrazovky
+    t = Replace(t, "{PARENTID}", CStr(PIV_PARENT_ID))  ' ID rodicovského adresara
+
+    BuildPdix = t                                      ' Finalny JSON string
+End Function
+
+
+'  Pomocna funkcia
+'  Konverzia #rrggbb na rgba(r,g,b,1)
+
+
+Private Function HexToRgba(ByVal hexColor As String) As String
+
+    Dim cleanHex As String                         ' Hex bez znaku #
+    Dim r        As Integer
+    Dim g        As Integer
+    Dim b        As Integer
+
+    cleanHex = Trim(Replace(hexColor, "#", ""))    ' Vynuluje # a medzery
+
+    If Len(cleanHex) <> 6 Then                     ' Ak format definovany inak
+        HexToRgba = "rgba(192,192,192,1)"          ' Vrati sivu
+        Exit Function
+    End If
+
+    r = CInt("&H" & Mid(cleanHex, 1, 2))           ' Prvy par   -> R
+    g = CInt("&H" & Mid(cleanHex, 3, 2))           ' Druhy par  -> G
+    b = CInt("&H" & Mid(cleanHex, 5, 2))           ' Treti par  -> B
+
+    HexToRgba = "rgba(" & r & "," & g & "," & b & ",1)"   ' RGBA() ako string
+End Function
+
+
+'  Pomocna funkcia: SafeGet
+'  Bezpecne cita hodnotu z Dictionary – nevyhodi chybu ak kluc neexistuje
+
+Private Function SafeGet(ByVal dict As Object, ByVal key As String) As String
+    If dict.Exists(key) Then                       ' Skontroluj ci kluc existuje
+        SafeGet = dict(key)                        ' Vrat hodnotu
+    Else
+        SafeGet = ""                               ' Kluc neexistuje – vrat prazdny string
+    End If
+End Function
+
+
+
