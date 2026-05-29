@@ -1,0 +1,690 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc}
+
+\geometry{
+    top=2.5cm,
+    bottom=2.5cm,
+    left=2.5cm,
+    right=2.5cm
+}
+
+% Colours
+\definecolor{codebackground}{RGB}{248,248,248}
+\definecolor{codekeyword}{RGB}{0,0,180}
+\definecolor{codecomment}{RGB}{60,120,60}
+\definecolor{codestring}{RGB}{160,0,0}
+\definecolor{tableheaderbg}{RGB}{220,230,245}
+\definecolor{migrated}{RGB}{220,245,220}
+\definecolor{errorcolor}{RGB}{255,215,215}
+
+% Code listing style
+\lstset{
+    backgroundcolor=\color{codebackground},
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{codekeyword}\bfseries,
+    commentstyle=\color{codecomment}\itshape,
+    stringstyle=\color{codestring},
+    breaklines=true,
+    breakatwhitespace=true,
+    frame=single,
+    rulecolor=\color{gray!40},
+    tabsize=4,
+    showstringspaces=false,
+    captionpos=b
+}
+
+% Page style
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{HTM $\rightarrow$ PDIX Migration Tool v4.3}
+\lhead{Technical Documentation}
+\cfoot{\thepage}
+
+% Section formatting
+\titleformat{\section}{\large\bfseries}{}{0em}{\thesection\quad}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries}{}{0em}{\thesubsection\quad}
+
+% Hyperref setup
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    urlcolor=blue!70!black,
+    pdftitle={HTM to PDIX Migration Tool v4 - Technical Documentation},
+    pdfauthor={Semestral Project LS2026}
+}
+
+% ============================================================
+\begin{document}
+% ============================================================
+
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\Huge\bfseries HTM $\rightarrow$ PDIX Migration Tool\par}
+    \vspace{0.5cm}
+    {\Large Technical Documentation --- Version 4.3\par}
+    \vspace{1.5cm}
+    {\large\textit{Honeywell Experion DCS to PI Vision display conversion}\par}
+    \vspace{2cm}
+    \begin{tabular}{ll}
+        \textbf{Version:}   & 4.3 (sheets-in-self) \\[4pt]
+        \textbf{Platform:}  & Microsoft Excel / VBA \\[4pt]
+        \textbf{Date:}      & 2026-05-19 \\[4pt]
+        \textbf{Modules:}   & MigrationTool\_V4\_FULL, modConfig, modInit\_V4 \\
+    \end{tabular}
+    \vfill
+    {\small Semestral Project LS2026}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Project Overview}
+% ============================================================
+
+The \textbf{HTM $\rightarrow$ PDIX Migration Tool} is a VBA macro embedded in \texttt{Experion.xlsm} that automates the conversion of \textbf{Honeywell Experion DCS} process-control operator displays into \textbf{PI Vision} display format.
+
+\begin{longtable}{>{\bfseries}p{3.5cm}p{10cm}}
+\toprule
+Attribute & Value \\
+\midrule
+\endhead
+Input format   & Honeywell HTM screen file (CP1250 encoding) \\
+Output format  & PI Vision \texttt{.pdix} file (UTF-8 JSON) \\
+Audit output   & \texttt{\_Report.xlsx} with 4 tracking sheets \\
+Platform       & Microsoft Excel + VBA (Windows only) \\
+Version        & 4.3 --- configuration sheets live inside the host workbook \\
+\bottomrule
+\end{longtable}
+
+\subsection*{Background and Motivation}
+
+Honeywell Experion stores operator displays as \texttt{.htm} files with proprietary CSS extensions. The graphical element type is encoded via a \texttt{BEHAVIOR:} token in the style attribute; visual properties such as colors and coordinates are stored in the custom \texttt{hdxproperties} attribute. PI Vision expects \texttt{.pdix} files --- a JSON format with its own coordinate system and symbol schema. Manual conversion is impractical for large installations with dozens to hundreds of screens, each containing hundreds to thousands of elements.
+
+% ============================================================
+\section{System Requirements}
+% ============================================================
+
+\begin{longtable}{>{\bfseries}p{4cm}p{9.5cm}}
+\toprule
+Requirement & Detail \\
+\midrule
+\endhead
+Microsoft Excel    & 2013 or later (32-bit or 64-bit), VBA macros enabled \\
+Operating System   & Windows (MSHTML COM component required) \\
+COM Objects        & \texttt{ADODB.Stream}, \texttt{Scripting.Dictionary}, \texttt{Scripting.FileSystemObject} \\
+MSHTML             & \texttt{htmlfile} COM class (Internet Explorer engine) \\
+Host Workbook      & \texttt{Experion.xlsm} with sheets: \textbf{Inputs}, \textbf{Screens}, \textbf{Styles}, \textbf{HDX} \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Architecture}
+% ============================================================
+
+The tool consists of three VBA modules inside \texttt{Experion.xlsm}:
+
+\begin{lstlisting}[language={},caption={Module structure}]
+Experion.xlsm
+|-- MigrationTool_V4_FULL   -- main conversion engine
+|-- modConfig               -- configuration loader
++-- modInit_V4              -- initialization & output management
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    wb/.style={draw, rounded corners=4pt, fill=blue!15, font=\small\bfseries\ttfamily,
+               minimum width=5cm, minimum height=0.7cm},
+    mod/.style={draw, rounded corners=3pt, fill=gray!10, font=\small\ttfamily,
+                minimum width=4.5cm, minimum height=0.65cm},
+    lbl/.style={font=\small\itshape, text width=5.5cm, align=left},
+    arr/.style={->, >=Stealth, thick, gray}
+]
+\node[wb] (wb) {Experion.xlsm};
+\node[mod, below=0.7cm of wb] (m1) {MigrationTool\_V4\_FULL};
+\node[mod, below=0.4cm of m1] (m2) {modConfig};
+\node[mod, below=0.4cm of m2] (m3) {modInit\_V4};
+\node[lbl, right=0.6cm of m1] {main conversion engine};
+\node[lbl, right=0.6cm of m2] {configuration loader};
+\node[lbl, right=0.6cm of m3] {initialization \& output management};
+\coordinate (fork) at ([xshift=-0.8cm]m1.west);
+\draw[arr] (wb.south) -- ++(0,-0.25) -| (fork);
+\draw[arr] (fork) |- (m1.west);
+\draw[arr] (fork) |- (m2.west);
+\draw[arr] (fork) |- (m3.west);
+\end{tikzpicture}
+\caption{Module architecture of \texttt{Experion.xlsm}}
+\label{fig:modules}
+\end{figure}
+
+\subsection{Data Flow}
+
+\begin{lstlisting}[language={},caption={Processing pipeline}]
+HTM file (CP1250 encoded)
+        |
+        v
+ReadHtmFile()          <- ADODB.Stream, charset = Windows-1250
+        |
+        +-> PreParseBehaviors()  <- extract id->type from BEHAVIOR: tokens
+        |
+        v
+LoadHtmlDom()          <- MSHTML COM "htmlfile"
+        |
+        v
+ParseScreenDom()       <- canvas width, height, background-color
+CalculateScaleRatio()  <- scale = min(W_ratio, H_ratio)
+        |
+        v
+TraverseFromPage()     <- recursive walk starting at id="Page"
+        |
+    TraverseNode()     <- leaf vs container decision
+        |
+    +---+----------------------------------+
+    v                                     v
+ CONTAINER                              LEAF
+ (has DIV children)               ConvertLeaf()
+ -> inherit + recurse                   |
+                        +--------------+--------------+
+                        v              v              v
+               ConvertLine()     ConvertRect()  ConvertText()
+                        |
+                        v
+               g_arrSymbols[]  <- JSON accumulator
+                        |
+                        v
+               BuildPdix() -> WritePdixFile()
+                        |
+                        v
+               Report.xlsx (Summary/Errors/Mapping/TreeView)
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.4cm and 2.0cm,
+    io/.style={draw, trapezium, trapezium left angle=70, trapezium right angle=110,
+               fill=green!12, font=\small\ttfamily, minimum width=4.4cm, minimum height=0.6cm},
+    proc/.style={draw, rounded corners=2pt, fill=blue!8, font=\small\ttfamily,
+                 minimum width=4.4cm, minimum height=0.62cm},
+    branch/.style={draw, rounded corners=2pt, fill=orange!12, font=\small\ttfamily,
+                   minimum width=3.2cm, minimum height=0.62cm},
+    lbl/.style={font=\footnotesize\itshape, text width=5cm, align=left, color=gray!70!black},
+    arr/.style={->, >=Stealth, semithick}
+]
+\node[io]   (inp)   {HTM file (CP1250)};
+\node[proc, below=of inp]   (read)  {ReadHtmFile()};
+\node[proc, below=of read]  (pre)   {PreParseBehaviors()};
+\node[proc, below=of pre]   (load)  {LoadHtmlDom()};
+\node[proc, below=of load]  (parse) {ParseScreenDom()};
+\node[proc, below=of parse] (calc)  {CalculateScaleRatio()};
+\node[proc, below=of calc]  (tfp)   {TraverseFromPage()};
+\node[proc, below=of tfp]   (tn)    {TraverseNode()};
+\node[branch, below left=0.7cm and 1.4cm of tn]  (cont) {CONTAINER};
+\node[branch, below right=0.7cm and 1.4cm of tn] (leaf) {LEAF};
+\node[proc,   below=0.5cm of leaf] (cl)   {ConvertLeaf()};
+\node[proc,   below=0.4cm of cl]   (conv) {ConvertLine/Rect/Text()};
+\node[proc, below=2.5cm of tn]  (sym)   {g\_arrSymbols{[}{]}};
+\node[proc, below=of sym]       (build) {BuildPdix()};
+\node[proc, below=of build]     (write) {WritePdixFile()};
+\node[io,   below=of write]     (out)   {Report.xlsx};
+\node[lbl, right=0.4cm of read]  {ADODB.Stream, charset=Windows-1250};
+\node[lbl, right=0.4cm of pre]   {BEHAVIOR: id\,→\,type};
+\node[lbl, right=0.4cm of load]  {MSHTML COM "htmlfile"};
+\node[lbl, right=0.4cm of parse] {width, height, background-color};
+\node[lbl, right=0.4cm of calc]  {scale\,=\,min(W\_ratio,\,H\_ratio)};
+\node[lbl, right=0.4cm of tfp]   {recursive walk, id="Page"};
+\node[lbl, below=0.05cm of cont, font=\footnotesize\itshape, color=gray!70!black]
+      {inherit + recurse};
+\node[lbl, right=0.3cm of sym]   {JSON accumulator};
+\draw[arr] (inp)   -- (read);
+\draw[arr] (read)  -- (pre);
+\draw[arr] (pre)   -- (load);
+\draw[arr] (load)  -- (parse);
+\draw[arr] (parse) -- (calc);
+\draw[arr] (calc)  -- (tfp);
+\draw[arr] (tfp)   -- (tn);
+\draw[arr] (tn.south) -- ++(0,-0.35) -| node[midway, above, font=\footnotesize\itshape]{container} (cont.north);
+\draw[arr] (tn.south) -- ++(0,-0.35) -| node[midway, above, font=\footnotesize\itshape]{leaf} (leaf.north);
+\draw[arr] (leaf) -- (cl);
+\draw[arr] (cl)   -- (conv);
+\draw[arr] (conv.south) -- ++(0,-0.18) -| (sym.east);
+\draw[arr] (cont.south) to[out=270, in=180] (sym.west);
+\draw[arr] (sym)   -- (build);
+\draw[arr] (build) -- (write);
+\draw[arr] (write) -- (out);
+\end{tikzpicture}
+\caption{Data processing pipeline}
+\label{fig:pipeline}
+\end{figure}
+
+% ============================================================
+\section{Module Reference}
+% ============================================================
+
+\subsection{MigrationTool\_V4\_FULL}
+
+\textbf{Role:} Conversion engine. Orchestrates the full 13-step pipeline.
+
+\subsubsection*{Public Interface}
+
+\begin{longtable}{>{\ttfamily}p{4cm}p{9.5cm}}
+\toprule
+Procedure & Description \\
+\midrule
+\endhead
+RunMigration() & Single public entry point. Calls all sub-steps in sequence. \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Key Private Procedures}
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{2.8cm}>{\small}p{7cm}}
+\toprule
+Procedure & Section & Description \\
+\midrule
+\endhead
+PreParseBehaviors() & DOM parsing & Linear scan of raw HTML; extracts \texttt{id $\rightarrow$ type} before MSHTML strips \texttt{BEHAVIOR:} \\
+LoadHtmlDom() & DOM parsing & Creates MSHTML \texttt{htmlfile} COM object \\
+ParseScreenDom() & DOM parsing & Reads canvas width, height, background-color \\
+CalculateScaleRatio() & DOM parsing & $scale = \min(W_{PIV}/W_{HTM},\; H_{PIV}/H_{HTM})$ \\
+TraverseFromPage() & Traversal & Entry point; sets \texttt{g\_lngTotalDivs} \\
+TraverseNode() & Traversal & Recursive walker; leaf / container dispatch \\
+MergeProperties() & Inheritance & Copies parent dict; accumulates offsets and rotation \\
+ReadOwnProperties() & Parsing & Extracts \texttt{id}, \texttt{style}, \texttt{hdxproperties} \\
+DetectElementType() & Type detect & 4-stage pipeline \\
+ConvertLeaf() & Conversion & Dispatches to type-specific converter \\
+ConvertLineToSymbol() & Conversion & Line and polyline with bounding-box geometry \\
+ConvertRectToSymbol() & Conversion & Rectangle geometry \\
+ConvertOvalToSymbol() & Conversion & Delegates to rect; replaces JSON type string \\
+ConvertTextToSymbol() & Conversion & Text/value with \texttt{innerText} extraction \\
+BuildPdix() & Output & Assembles complete PDIX JSON \\
+WriteUtf8() & Output & ADODB.Stream write, UTF-8 without BOM \\
+FlushTreeViewSheet() & Reporting & Bulk array write to TreeView sheet \\
+FlushMappingSheet() & Reporting & Bulk array write to Mapping sheet \\
+WriteSummarySheet() & Reporting & Aggregate counters and config metadata \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Module-Level State Variables}
+
+\begin{longtable}{>{\ttfamily}p{4.2cm}>{\small}p{2cm}>{\small}p{7.5cm}}
+\toprule
+Variable & Type & Description \\
+\midrule
+\endhead
+g\_dblScaleRatio     & Double        & Uniform HTM-to-PDIX coordinate multiplier \\
+g\_dictBehaviors     & Dictionary    & \texttt{lcase(id) $\rightarrow$ type} from PreParse \\
+g\_arrSymbols()      & String array  & Accumulated PDIX symbol JSON fragments \\
+g\_lngSymIdx         & Long          & Next free index in \texttt{g\_arrSymbols} \\
+g\_arrTreeRows()     & Variant 2D    & TreeView buffer (17 columns/row) \\
+g\_arrMapRows()      & Variant 2D    & Mapping buffer (9 columns/row) \\
+g\_arrErrRows()      & Variant 2D    & Errors buffer (9 columns/row) \\
+g\_lngStatMigrated   & Long          & Successfully converted leaf nodes \\
+g\_lngStatUnsupported& Long          & Leaves with unrecognized type \\
+g\_lngStatSkipped    & Long          & Leaves where conversion returned empty \\
+g\_lngStatErrors     & Long          & Leaves that triggered a VBA runtime error \\
+\bottomrule
+\end{longtable}
+
+% ------------------------------------------------------------
+\subsection{modConfig}
+% ------------------------------------------------------------
+
+\textbf{Role:} Reads all migration parameters from the host workbook's sheets.
+
+\subsubsection*{Configuration Sheets}
+
+\begin{longtable}{>{\bfseries}p{2.2cm}>{\small}p{5.5cm}>{\small}p{5.5cm}}
+\toprule
+Sheet & Columns & Purpose \\
+\midrule
+\endhead
+Inputs   & A = parameter name, B = value & Key-value migration parameters \\
+Screens  & A = id, B = SK desc, C = EN desc & Display name lookup \\
+Styles   & A = prop, B = default, C = inherits & CSS property defaults \\
+HDX      & A = prop, B = default, C = inherits & \texttt{hdxproperties} defaults \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Key Global Variables}
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{2.2cm}>{\small}p{6.5cm}}
+\toprule
+Variable & Default & Description \\
+\midrule
+\endhead
+g\_dblFontSizeConv    & 0.386          & HTM pt $\rightarrow$ PIV font size multiplier \\
+g\_strPIPrefix        & \textbackslash\textbackslash spi\_vds\textbackslash & PI server UNC path prefix \\
+g\_strUnitPrefixSK    & SFCC           & Slovak unit identification prefix \\
+g\_strUnitPrefixEN    & BFCCU          & English unit identification prefix \\
+g\_strDefaultLineColor& \#000000       & Fallback stroke color \\
+g\_dictScreensEN      & ---            & \texttt{lcase(id) $\rightarrow$ EN description} \\
+g\_dictHdxDefault     & ---            & HDX property $\rightarrow$ default value \\
+\bottomrule
+\end{longtable}
+
+% ------------------------------------------------------------
+\subsection{modInit\_V4}
+% ------------------------------------------------------------
+
+\textbf{Role:} Excel runtime lifecycle management; output folder and Report workbook creation.
+
+\subsubsection*{Public Constants}
+
+\begin{longtable}{>{\ttfamily}p{4cm}>{\ttfamily}p{3.5cm}p{6cm}}
+\toprule
+Constant & Value & Description \\
+\midrule
+\endhead
+STATUS\_MIGRATED    & "MIGRATED"    & Leaf successfully converted \\
+STATUS\_CONTAINER   & "CONTAINER"   & Interior passthrough node \\
+STATUS\_UNSUPPORTED & "UNSUPPORTED" & Type not handled \\
+STATUS\_SKIPPED     & "SKIPPED"     & Empty conversion result \\
+STATUS\_ERROR       & "ERROR"       & VBA runtime error \\
+TV\_COLS            & 17            & TreeView sheet column count \\
+MAP\_COLS           & 9             & Mapping/Errors column count \\
+PIV\_PARENT\_ID     & 4411          & PI Vision parent display ID \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Processing Pipeline}
+% ============================================================
+
+\texttt{RunMigration()} executes \textbf{13 sequential steps}:
+
+\begin{longtable}{>{\bfseries}p{0.8cm}>{\ttfamily\small}p{5cm}p{7.5cm}}
+\toprule
+Step & Procedure & Description \\
+\midrule
+\endhead
+0   & InitGlobal            & Save Excel settings; start timer \\
+0b  & LoadConfig            & Read Inputs / Screens / Styles / HDX sheets \\
+1   & PromptForHtmFile      & File-open dialog filtered to \texttt{*.htm} \\
+2   & InitScreen            & Create dated output folder; create Report workbook \\
+3   & ReadHtmFile           & Read HTM as CP1250 via ADODB.Stream \\
+4   & PreParseBehaviors     & Extract \texttt{id $\rightarrow$ type} from raw HTML \\
+5   & LoadHtmlDom           & Build MSHTML DOM \\
+6   & ParseScreenDom +      & Canvas dimensions; compute scale factor \\
+    & CalculateScaleRatio   & \\
+7   & Buffer allocation     & Pre-allocate arrays (8192 symbols, 16384 tree rows) \\
+8   & TraverseFromPage      & Recursive DOM walk + element conversion \\
+9   & WritePdixFile         & Assemble and write \texttt{.pdix} (UTF-8) \\
+10  & Flush*Sheet           & Bulk-write 3 tracking buffers to Report \\
+11  & DOM release           & \texttt{Set objDoc = Nothing} \\
+12  & FinalizeReport        & \texttt{SaveAs} Report.xlsx; close it \\
+13  & CleanupGlobal         & Restore Excel settings; show result \texttt{MsgBox} \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Element Type Detection}
+% ============================================================
+
+\texttt{DetectElementType()} uses a \textbf{4-stage fallback pipeline}:
+
+\begin{longtable}{>{\bfseries}p{1.2cm}p{4.5cm}p{4cm}p{4cm}}
+\toprule
+Stage & Method & Trigger & Example \\
+\midrule
+\endhead
+1 & \texttt{g\_dictBehaviors} lookup & \texttt{id} in PreParse dict & \texttt{BEHAVIOR:\#sha\#rect)} $\rightarrow$ \texttt{rect} \\
+2 & Inline \texttt{BEHAVIOR:} scan & Token in \texttt{style} attr & Rarely survives MSHTML \\
+3 & \texttt{id} prefix heuristic & Known prefix match & \texttt{line\_045} $\rightarrow$ \texttt{line} \\
+4 & Point-token count & \texttt{points:} in \texttt{hdxproperties} & 4 tokens $\rightarrow$ line, $\geq$6 $\rightarrow$ polyline \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{ID Prefix Map (Stage 3)}
+
+\begin{longtable}{>{\ttfamily}p{3cm}>{\ttfamily}p{3cm}}
+\toprule
+id Prefix & Detected Type \\
+\midrule
+\endhead
+polyline & polyline \\
+line     & line \\
+rect     & rect \\
+oval     & oval \\
+text     & text \\
+value    & value \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Property Inheritance}
+% ============================================================
+
+\texttt{MergeProperties()} builds the child property dictionary by copying the parent and overlaying child values. Rules differ by property:
+
+\begin{longtable}{p{5cm}>{\bfseries}p{2.5cm}p{6cm}}
+\toprule
+Property & Rule & Detail \\
+\midrule
+\endhead
+\texttt{rotation}                         & Accumulate & child $+$= parent \\
+\texttt{offset\_left}                     & Accumulate & child $+$= parent.left \\
+\texttt{offset\_top}                      & Accumulate & child $+$= parent.top \\
+\texttt{linecolor, linewidth, fillcolor}  & Cascade    & Override only if child value non-empty/non-zero \\
+\texttt{left, top, width, height}         & Own        & Override if non-zero \\
+\texttt{id, type, text, dcs\_tag, points} & Own        & Override if non-empty string \\
+\bottomrule
+\end{longtable}
+
+\textit{Rationale: Rotation and position accumulate because child coordinates in the HTM are relative to the parent container's origin.}
+
+% ============================================================
+\section{Element Conversion}
+% ============================================================
+
+\subsection{Line / Polyline}
+
+\begin{enumerate}
+    \item Reads \texttt{points} from \texttt{hdxproperties}: space-separated tokens $x_0\; y_0\; x_1\; y_1\; \ldots$
+    \item Validates: $\geq 4$ tokens, even count.
+    \item Transforms each point: $X_{PIV} = PIV\_LEFT + (offset\_left + left + px) \times scale$
+    \item Bounding box: $margin = LINE\_PERP\_BASE + (sw-1) \times LINE\_PERP\_INC$
+    \item Minimum box: $LINE\_MIN\_BOX = 0.5$
+    \item 2 points $\rightarrow$ \texttt{"SymbolType":"line"} with \texttt{Points[]} array
+    \item $\geq 4$ points $\rightarrow$ \texttt{"SymbolType":"polyline"} with relative point string
+\end{enumerate}
+
+\subsection{Rectangle}
+
+Reads \texttt{left, top, width, height} from inline style (pixels), applies scale. Zero-size $\rightarrow$ \textbf{SKIPPED}. Outputs \texttt{"SymbolType":"rectangle"}.
+
+\subsection{Oval / Ellipse}
+
+Delegates to rectangle converter; replaces \texttt{"rectangle"} with \texttt{"ellipse"} in the JSON string.
+
+\subsection{Text / Value}
+
+Same geometry as rectangle; auto-size: width $\rightarrow$ 50, height $\rightarrow$ 16 if zero. Reads \texttt{innerText}, JSON-escapes it. Outputs \texttt{"SymbolType":"text"}.
+
+\subsection{Color Normalization}
+
+\begin{longtable}{p{4cm}p{9cm}}
+\toprule
+Input format & Conversion \\
+\midrule
+\endhead
+\texttt{rgba(r,g,b,a)}   & Pass-through unchanged \\
+\texttt{rgb(r,g,b)}      & Append \texttt{,1)} \\
+\texttt{\#RRGGBB}         & Hex parse $\rightarrow$ \texttt{rgba(R,G,B,1)} \\
+\texttt{\#RGB}            & Expand to 6-digit, then convert \\
+Named color              & Lookup table (12 entries) \\
+\texttt{transparent}     & Returns \texttt{""} $\rightarrow$ default applied \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Configuration Reference}
+% ============================================================
+
+All parameters are read from the \textbf{Inputs} sheet of \texttt{Experion.xlsm}:
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{2cm}>{\small}p{7cm}}
+\toprule
+Sheet Key & Default & Description \\
+\midrule
+\endhead
+font size conv          & 0.386          & HTM pt $\rightarrow$ PIV font size scale \\
+font size conv new line & 4.1            & Extra height per wrapped text line \\
+value space ratio       & 1.8888         & Width multiplier for value elements \\
+pi prefix               & \textbackslash\textbackslash spi\_vds\textbackslash & PI server UNC prefix \\
+unit prefix             & SFCC           & Slovak unit prefix \\
+unit prefix en          & BFCCU          & English unit prefix \\
+line color def          & \#000000       & Fallback stroke color \\
+oplolm                  & -6.9           & Default OP low limit \\
+ophilm                  & 106.9          & Default OP high limit \\
+bar rng hi              & 100            & Default bar range high \\
+bar rng lo              & 0              & Default bar range low \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Output Files}
+% ============================================================
+
+\subsection{Output Folder}
+
+Created next to the source HTM file:
+\begin{lstlisting}[language={}]
+<HTM directory>\Output_Migration_YYYY-MM-DD\
+\end{lstlisting}
+
+\subsection{PDIX File (\texttt{<basename>.pdix})}
+
+\begin{itemize}
+    \item Encoding: \textbf{UTF-8 without BOM}
+    \item Format: JSON, valid PI Vision import file
+    \item \texttt{Symbol0}: background rectangle at PIV canvas origin
+    \item \texttt{Symbol1..N}: converted graphical elements
+    \item \texttt{Display.Name}: resolved via \texttt{LookupScreenDescription()}: EN $\rightarrow$ SK $\rightarrow$ filename
+    \item \texttt{Display.ParentId}: \texttt{4411} (reverse-engineered from reference display)
+\end{itemize}
+
+\subsection{Report Workbook (\texttt{<basename>\_Report.xlsx})}
+
+\begin{longtable}{>{\bfseries}p{2.5cm}>{\small}p{1cm}>{\small}p{9.5cm}}
+\toprule
+Sheet & Cols & Purpose \\
+\midrule
+\endhead
+Summary  & 2  & Run metadata, config values, aggregate counters \\
+Errors   & 9  & Filtered subset: ERROR, UNSUPPORTED, SKIPPED rows \\
+Mapping  & 9  & Every processed element with its conversion status \\
+TreeView & 17 & Full DOM hierarchy with inherited property values \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Status Codes}
+% ============================================================
+
+\begin{longtable}{>{\ttfamily}p{3cm}p{2.5cm}p{8cm}}
+\toprule
+Code & Row Color & Meaning \\
+\midrule
+\endhead
+MIGRATED    & Light green  & Element converted; symbol written to PDIX \\
+CONTAINER   & Light blue   & Interior node; passes properties to children \\
+UNSUPPORTED & Light yellow & Type not handled by any converter \\
+SKIPPED     & Light orange & Type handled but conversion returned empty \\
+ERROR       & Light red    & VBA runtime error during conversion \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Constants Reference}
+% ============================================================
+
+\subsection{PI Vision Canvas}
+
+\begin{longtable}{>{\ttfamily}p{3.5cm}p{2.5cm}p{7.5cm}}
+\toprule
+Constant & Value & Description \\
+\midrule
+\endhead
+PIV\_LEFT       & 11.34   & Canvas left margin (PIV units) \\
+PIV\_TOP        & 61.23   & Canvas top margin (PIV units) \\
+PIV\_MAX\_WIDTH & 1667.68 & PI Vision display width \\
+PIV\_MAX\_HEIGHT& 708.66  & PI Vision display height \\
+PIV\_PARENT\_ID & 4411    & Parent display ID in PI Vision \\
+\bottomrule
+\end{longtable}
+
+\subsection{Line Geometry}
+
+\begin{longtable}{>{\ttfamily}p{3.5cm}p{1.5cm}p{9cm}}
+\toprule
+Constant & Value & Description \\
+\midrule
+\endhead
+LINE\_PERP\_BASE  & 1.89 & Base perpendicular bounding-box margin \\
+LINE\_PERP\_INC   & 0.38 & Margin increment per stroke-width unit above 1 \\
+LINE\_ALONG\_BASE & 0.76 & Along-axis base margin \\
+LINE\_MIN\_BOX    & 0.5  & Minimum bounding box dimension \\
+\bottomrule
+\end{longtable}
+
+\subsection{Default Colors}
+
+\begin{longtable}{>{\ttfamily}p{4cm}>{\ttfamily}p{5cm}p{4.5cm}}
+\toprule
+Constant & Value & Used when \\
+\midrule
+\endhead
+DEFAULT\_BG\_COLOR   & \#c0c0c0               & Canvas background not found \\
+DEFAULT\_LINE\_COLOR & rgba(0,0,0,1)          & Stroke color not specified \\
+TRANSPARENT\_FILL   & rgba(255,255,255,0)    & Fill not specified \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Known Limitations}
+% ============================================================
+
+\begin{longtable}{p{4.5cm}p{9cm}}
+\toprule
+Issue & Detail \\
+\midrule
+\endhead
+Valve / Indicator types   & Detected but not converted; logged as UNSUPPORTED \\
+Rotation geometry         & Accumulates correctly but bounding box not rotated; exported as 0.0 \\
+Font size accuracy        & Fixed scale factor 0.386; may not reproduce HTM fonts exactly \\
+DCS tag extraction        & Only \texttt{PointName}, \texttt{PV}, \texttt{OP}; other bindings not migrated \\
+MSHTML COM (32-bit)       & May behave differently on 64-bit Excel \\
+Single-file mode          & One HTM per execution; no batch loop implemented \\
+CP1250 fallback           & FSO fallback uses system locale; may misread accented characters \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\vspace{2cm}
+\begin{center}
+\rule{8cm}{0.4pt}\\[0.3cm]
+\textit{End of Documentation --- HTM $\rightarrow$ PDIX Migration Tool v4.3}
+\end{center}
+% ============================================================
+
+\end{document}

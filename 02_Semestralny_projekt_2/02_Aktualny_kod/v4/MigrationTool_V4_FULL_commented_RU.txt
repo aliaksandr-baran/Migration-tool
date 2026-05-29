@@ -1,0 +1,2647 @@
+Attribute VB_Name = "MigrationTool_V4_FULL"
+
+Option Explicit
+' Option Explicit — обязательное объявление переменных, защита от опечаток.
+
+' ============================================================================
+'  MODULE  : MigrationTool_V4_FULL
+'  PURPOSE : Convert Honeywell Experion DCS HTM screen files into
+'            PI Vision PDIX (JSON).  All configuration (Inputs,
+'            Screens, Styles, HDX) is read directly from the host
+'            workbook (Experion.xlsm).  Outputs land in a dated
+'            "Output_Migration_YYYY-MM-DD" folder next to the HTM.
+'
+'  COMPANIONS:
+'    modConfig   -- reads ThisWorkbook sheets Inputs/Screens/Styles/HDX
+'    modInit_V4  -- creates output folder and Report .xlsx workbook
+'
+'  VERSION : 4.3 (sheets-in-self)
+'
+'  ARCHITECTURE NOTES
+'  ------------------
+'  - DOM parser : MSHTML in-process via CreateObject("htmlfile")
+'  - PreParseBehaviors() runs BEFORE DOM build to capture BEHAVIOR tokens
+'  - TraverseNode() = recursive walker with leaf/container rule:
+'        0 DIV children   -> leaf       -> write to PDIX JSON
+'        1+ DIV children  -> container  -> only inherit + recurse
+'  - Property inheritance: LineColor, LineWidth, FillColor, FontSize cascade;
+'        Rotation, offset_left, offset_top accumulate.
+'  - Line vs polyline: 4 point tokens = line, 6+ = polyline
+'  - Bounding box of a line = point extents +/- stroke-width margin
+'  - FmtDbl() forces a period as decimal separator (SK/CZ locale fix)
+'  - HTM is read CP1250, PDIX is written UTF-8 without BOM
+'  - PDIX "Name" field = description from Screens sheet (EN > SK > basename)
+'
+'  V4.3 OUTPUTS
+'  ------------
+'  Two files in Output_Migration_YYYY-MM-DD\ next to the HTM:
+'    - <basename>.pdix          : UTF-8 JSON for PI Vision import
+'    - <basename>_Report.xlsx   : 4 sheets (Summary, Errors, Mapping,
+'                                  TreeView) - audit trail
+'
+'  - Naming  : Hungarian (str, int, lng, dbl, bln, obj, col, dict, arr)
+'  - Comments: English (per project standard)
+' ============================================================================
+'
+' НАЗНАЧЕНИЕ МОДУЛЯ
+' =================
+' Это ГЛАВНЫЙ модуль инструмента миграции — "движок", где происходит
+' собственно преобразование HTM в PDIX. modConfig и modInit_V4 —
+' это вспомогательные модули, которые готовят почву.
+'
+' Алгоритм работы:
+'   1. RunMigration() — точка входа. Пользователь жмёт кнопку — запускается она.
+'   2. Сначала загружается конфигурация (через modConfig.LoadConfig)
+'   3. Пользователь выбирает HTM-файл через диалог
+'   4. modInit_V4.InitScreen создаёт папку вывода и отчётную книгу
+'   5. Читаем HTM как строку
+'   6. PreParseBehaviors сканирует сырую строку, чтобы извлечь типы элементов
+'      (потому что MSHTML потом эти BEHAVIOR-токены ВЫРЕЖЕТ)
+'   7. Строим DOM-дерево через MSHTML
+'   8. Читаем размер канваса (id="Background" или "Page"), считаем масштаб
+'   9. Рекурсивно обходим дерево от id="Page" — это сердце программы
+'  10. Для каждого ЛИСТА (узел без детей DIV) — конвертируем в PDIX-символ
+'  11. Контейнеры (с детьми) — только передают свойства вниз, не пишутся
+'  12. Собираем итоговый JSON, пишем его как .pdix UTF-8
+'  13. Заполняем 4 листа отчёта и сохраняем Report.xlsx
+'  14. Восстанавливаем настройки Excel
+
+
+' ============================================================================
+'  SECTION 1 -- CONSTANTS
+' ============================================================================
+
+' --- PI Vision canvas (reverse-engineered from display_46077.pdix) ---
+' КОНСТАНТЫ ХОЛСТА PI Vision.
+' Все значения извлечены reverse engineering'ом из реального файла
+' display_46077.pdix, который точно работает в PI Vision.
+' НЕ изобретены — измерены!
+
+Private Const PIV_LEFT          As Double = 11.34
+' Отступ левого края холста от начала координат
+
+Private Const PIV_TOP           As Double = 61.23
+' Отступ верхнего края холста. Y растёт ВНИЗ (как в HTML/CSS)
+
+Private Const PIV_MAX_WIDTH     As Double = 1667.68
+' Максимальная ширина рабочей области холста
+
+Private Const PIV_MAX_HEIGHT    As Double = 708.66
+' Максимальная высота рабочей области холста
+
+Private Const PIV_PARENT_ID     As Long = 4411
+' Идентификатор родительской папки в БД PI Vision (нужен для импорта)
+
+
+' --- Line bounding-box geometry ---
+' КОНСТАНТЫ ОТСТУПОВ для bounding box линий.
+' В PDIX каждая линия описывается прямоугольником, в котором она нарисована.
+' Прямоугольник должен быть чуть больше самой линии, чтобы её толстые края
+' не обрезались. Эти числа определяют "насколько больше".
+
+Private Const LINE_PERP_BASE    As Double = 1.89
+' Базовый половинный отступ перпендикулярно линии (для линии толщиной 1)
+
+Private Const LINE_PERP_INC     As Double = 0.38
+' Прирост отступа на каждую дополнительную единицу толщины линии
+
+Private Const LINE_ALONG_BASE   As Double = 0.76
+' Базовый отступ вдоль направления линии
+
+Private Const LINE_MIN_BOX      As Double = 0.5
+' Минимальный размер bounding box (чтобы вертикальная или горизонтальная
+' линия не получилась нулевой ширины)
+
+
+' --- Element-type markers ---
+' СТРОКОВЫЕ ИДЕНТИФИКАТОРЫ типов элементов.
+' Используются как enum: lossless и понятно, что значит, без magic strings.
+
+Private Const TYPE_LINE         As String = "line"        ' Простая линия (2 точки)
+Private Const TYPE_POLYLINE     As String = "polyline"    ' Ломаная (3+ точки)
+Private Const TYPE_RECT         As String = "rect"        ' Прямоугольник
+Private Const TYPE_OVAL         As String = "oval"        ' Овал / эллипс
+Private Const TYPE_TEXT         As String = "text"        ' Текстовая надпись
+Private Const TYPE_VALUE        As String = "value"       ' Индикатор значения тега
+Private Const TYPE_VALVE        As String = "valve"       ' Клапан (пока не реализован)
+Private Const TYPE_INDICATOR    As String = "indicator"   ' Индикатор (пока не реализован)
+Private Const TYPE_UNKNOWN      As String = ""            ' Неизвестный тип (sentinel)
+
+
+' --- Defaults / placeholders ---
+' ЗНАЧЕНИЯ ПО УМОЛЧАНИЮ, используемые когда атрибут не задан.
+
+Private Const DEFAULT_BG_COLOR    As String = "#c0c0c0"
+' Серый цвет фона по умолчанию (на случай отсутствия background-color)
+
+Private Const DEFAULT_LINE_COLOR  As String = "rgba(0,0,0,1)"
+' Чёрный цвет линии по умолчанию (если ни элемент, ни родитель не задают)
+
+Private Const TRANSPARENT_FILL    As String = "rgba(255,255,255,0)"
+' Прозрачная заливка (последняя 0 = alpha = полностью прозрачно)
+
+
+' --- Misc ---
+Private Const DOEVENTS_EVERY    As Long = 25      ' DoEvents period
+' Каждые 25 обработанных элементов делаем DoEvents — это позволяет
+' Excel обновить интерфейс (status bar, отклик на Esc) и не "зависнуть".
+
+
+' ============================================================================
+'  SECTION 2 -- MODULE-LEVEL STATE
+' ============================================================================
+' БЛОК ПРИВАТНЫХ ГЛОБАЛЬНЫХ ПЕРЕМЕННЫХ модуля.
+' Они доступны только внутри MigrationTool_V4_FULL.txt.
+' Префикс g_ исторический, но в данном модуле они Private — не Public.
+
+' --- Conversion state ---
+' СОСТОЯНИЕ КОНВЕРСИИ — заполняется в начале миграции, используется везде дальше.
+
+Private g_dblScaleRatio  As Double
+' Коэффициент масштабирования HTM -> PDIX (одинаковый по X и Y, чтобы
+' пропорции не искажались)
+
+Private g_dictBehaviors  As Object
+' Словарь: lcase(id) -> тип элемента ("line", "polyline", "rect", ...)
+' Заполняется в PreParseBehaviors() из сырого HTML ДО построения DOM
+
+Private g_arrSymbols()   As String
+' Накопительный массив для строк JSON-символов PDIX.
+' По мере обхода дерева каждый сконвертированный листовой элемент
+' добавляется сюда. В конце Join'ятся в один большой JSON.
+
+Private g_lngSymIdx      As Long
+' Текущий индекс следующей свободной ячейки в g_arrSymbols
+
+Private g_lngProcessed   As Long
+' Счётчик обработанных узлов (для прогресс-бара и DoEvents)
+
+Private g_lngTotalDivs   As Long
+' Общее количество DIV в дереве — знаменатель для процентного прогресса
+
+
+' --- Tracking buffers (written to sheets in batch at end of run) ---
+' БУФЕРЫ ОТСЛЕЖИВАНИЯ — двумерные массивы, в которые накапливаются
+' строки для листов отчёта. По окончании миграции — пакетно
+' выгружаются в листы Excel ОДНОЙ операцией .Range.Value = arr.
+' Это в 100+ раз быстрее, чем cell-by-cell write.
+
+Private g_arrTreeRows()  As Variant     ' 2D buffer for TreeView sheet
+Private g_lngTreeIdx     As Long         ' Текущий индекс в g_arrTreeRows
+Private g_arrMapRows()   As Variant     ' 2D buffer for Mapping sheet
+Private g_lngMapIdx      As Long         ' Текущий индекс в g_arrMapRows
+Private g_arrErrRows()   As Variant     ' 2D buffer for Errors sheet
+Private g_lngErrIdx      As Long         ' Текущий индекс в g_arrErrRows
+
+
+' --- Aggregate counters for Summary sheet ---
+' СЧЁТЧИКИ для итогового отчёта.
+' Инкрементируются в TraverseNode/ConvertLeaf по мере обхода дерева.
+
+Private g_lngStatNodes        As Long    ' Всего узлов обойдено
+Private g_lngStatContainers   As Long    ' Из них контейнеров
+Private g_lngStatLeaves       As Long    ' Из них листьев
+Private g_lngStatMigrated     As Long    ' Из листьев — успешно мигрировано
+Private g_lngStatUnsupported  As Long    ' Не поддерживаемый тип
+Private g_lngStatSkipped      As Long    ' Валидация не прошла
+Private g_lngStatErrors       As Long    ' Runtime error при конверсии
+
+
+' ============================================================================
+'  SECTION 3 -- MAIN ENTRY POINT
+' ============================================================================
+
+' ГЛАВНАЯ ТОЧКА ВХОДА всего инструмента.
+' Эта Sub привязывается к кнопке на ленте/листе Excel.
+' Пользователь жмёт кнопку → начинается миграция.
+
+Public Sub RunMigration()
+
+    ' --- Локальные переменные процедуры ---
+    Dim strHtmPath    As String      ' Путь к исходному HTM-файлу
+    Dim strHtmContent As String      ' Содержимое HTM-файла как строка
+    Dim objDoc        As Object      ' MSHTML DOM-дерево
+    Dim dictBgData    As Object      ' Параметры канваса (width, height, bg color)
+
+    ' --- Установка обработчика ошибок ---
+    ' Если где-то ниже произойдёт runtime error, перейти к метке ErrHandler.
+    ' Это аналог try/catch — гарантирует уборку даже при ошибке.
+    On Error GoTo ErrHandler
+
+    ' --- 0. Initialize workbook, sheets, runtime settings ---
+    ' Подготовить Excel: сохранить настройки, отключить мерцание экрана
+    InitGlobal
+
+    ' --- 0b. Load configuration from Experion.xlsx (defaults if missing) ---
+    ' Прочитать четыре листа настроек из этой же книги
+    Application.StatusBar = "Loading configuration..."
+    LoadConfig
+
+    ' --- 1. Pick HTM file ---
+    ' Показать пользователю диалог выбора файла
+    strHtmPath = PromptForHtmFile()
+    ' Если пользователь нажал Cancel — путь пустой, выходим через Cleanup
+    If strHtmPath = "" Then GoTo Cleanup
+
+    ' --- 2. Build dated output folder + create Report .xlsx workbook ---
+    ' Теперь, когда мы знаем путь к HTM, можем создать рядом папку Output_...
+    InitScreen strHtmPath
+
+    ' Обнулить все счётчики и индексы (для случая повторного запуска)
+    ResetCounters
+
+    ' --- 3. Read HTM (CP1250) ---
+    ' Прочитать HTM-файл в строку. HTM Honeywell может быть в кодировке CP1250
+    ' (словацкие буквы), поэтому читаем с явным указанием кодировки
+    Application.StatusBar = "Reading HTM file..."
+    strHtmContent = ReadHtmFile(strHtmPath)
+    ' Защита от пустого файла
+    If strHtmContent = "" Then
+        MsgBox "Failed to read HTM file or file is empty.", vbExclamation
+        GoTo Cleanup
+    End If
+
+    ' --- 4. PreParse BEHAVIOR tokens (must run before MSHTML strips them) ---
+    ' КРИТИЧЕСКИЙ ШАГ: MSHTML при разборе HTML вырезает проприетарные CSS-токены,
+    ' в том числе BEHAVIOR: url(#HDXVectorFactory#line). После DOM мы не сможем
+    ' узнать, какого типа элемент. Поэтому сначала сканируем СЫРУЮ строку.
+    Application.StatusBar = "Pre-parsing element types..."
+    Set g_dictBehaviors = PreParseBehaviors(strHtmContent)
+
+    ' --- 5. Build MSHTML DOM ---
+    ' Передать строку парсеру MSHTML, получить дерево DOM
+    Application.StatusBar = "Parsing HTML DOM..."
+    Set objDoc = LoadHtmlDom(strHtmContent)
+    ' Защита: если MSHTML не смог построить DOM (повреждённый HTML?)
+    If objDoc Is Nothing Then
+        MsgBox "Failed to build DOM (MSHTML).", vbCritical
+        GoTo Cleanup
+    End If
+
+    ' --- 6. Read canvas (id=Background) and compute scale ratio ---
+    ' Извлечь параметры канваса (размер, цвет фона) и рассчитать
+    ' коэффициент масштабирования для подгонки под холст PI Vision
+    Application.StatusBar = "Reading canvas properties..."
+    Set dictBgData = ParseScreenDom(objDoc)
+    CalculateScaleRatio dictBgData
+
+    ' --- 7. Allocate buffers ---
+    ' Pre-allocate generously: realistic DCS screens have 500-3000 nodes;
+    ' 16384 leaves plenty of headroom and avoids 2D ReDim Preserve traps.
+    ' ВЫДЕЛЯЕМ БУФЕРЫ ЗАРАНЕЕ с запасом.
+    ' Реальные экраны DCS имеют 500-3000 узлов; 16384 — с большим запасом.
+    ' Заодно избегаем "ловушки" ReDim Preserve у двумерного массива
+    ' (VBA не позволяет менять размер не-последнего измерения).
+    ReDim g_arrSymbols(8191)
+    ReDim g_arrTreeRows(16383, TV_COLS - 1)
+    ReDim g_arrMapRows(16383, MAP_COLS - 1)
+    ReDim g_arrErrRows(4095, MAP_COLS - 1)
+
+    ' --- 8. Recursive traversal from id="Page" ---
+    ' СЕРДЦЕ ПРОГРАММЫ: рекурсивный обход DOM-дерева.
+    ' Здесь происходит вся магия: правило листа/контейнера, наследование свойств,
+    ' конверсия каждого листа в PDIX-символ.
+    Application.StatusBar = "Traversing DOM tree..."
+    TraverseFromPage objDoc
+
+    ' --- 9. Write PDIX file (path computed by InitScreen) ---
+    ' Собрать итоговый JSON и записать как .pdix файл UTF-8
+    Application.StatusBar = "Writing PDIX..."
+    WritePdixFile dictBgData
+
+    ' --- 10. Flush tracking buffers to the Report workbook ---
+    ' Выгрузить in-memory буферы в листы Report.xlsx одной операцией каждый
+    Application.StatusBar = "Writing tracking sheets..."
+    FlushTreeViewSheet
+    FlushMappingSheet
+    FlushErrorsSheet
+    WriteSummarySheet
+
+    ' --- 11. Release DOM (must be AFTER all writes) ---
+    ' Освободить COM-ссылку на MSHTML DOM. ВАЖНО: только сейчас, не раньше!
+    ' Если освободить раньше — все элементы, на которые мы ссылались, станут невалидны.
+    Set objDoc = Nothing
+
+    ' --- 12. Save & close Report workbook ---
+    ' Сохранить Report.xlsx на диск и закрыть его
+    Application.StatusBar = "Saving report..."
+    FinalizeReport
+
+    ' --- 13. Cleanup runtime ---
+    ' Восстановить настройки Excel (ScreenUpdating, EnableEvents, Calculation)
+    CleanupGlobal
+
+    ' --- Сообщить пользователю о завершении ---
+    Application.StatusBar = "Done in " & _
+        Format(Timer - g_dblTimeStart, "0.00") & " s"
+
+    ' Показать итоговое окно с результатами миграции
+    MsgBox BuildResultMessage(), vbInformation, "HTM -> PDIX"
+    Exit Sub
+
+' --- МЕТКА Cleanup: пользователь нажал Cancel в диалоге, нормальный выход ---
+Cleanup:
+    CleanupGlobal
+    Exit Sub
+
+' --- МЕТКА ErrHandler: произошла необработанная ошибка в любой из функций ---
+ErrHandler:
+    Dim strErr As String
+    ' Сформировать понятное сообщение об ошибке с номером и описанием
+    strErr = "Migration error " & Err.Number & ": " & Err.Description
+    ' КРИТИЧЕСКИ ВАЖНО: восстановить Excel даже при ошибке!
+    CleanupGlobal
+    ' Показать сообщение пользователю
+    MsgBox strErr, vbCritical, "RunMigration"
+End Sub
+
+
+' ---------------------------------------------------------------
+'  ResetCounters : zero out all per-screen counters and indices.
+' ---------------------------------------------------------------
+' СБРОС СЧЁТЧИКОВ перед новой миграцией.
+' Нужно для случая, когда RunMigration вызывается повторно в той же сессии Excel —
+' иначе старые значения накапливались бы.
+
+Private Sub ResetCounters()
+    g_lngSymIdx = 0
+    g_lngTreeIdx = 0
+    g_lngMapIdx = 0
+    g_lngErrIdx = 0
+    g_lngProcessed = 0
+    g_lngTotalDivs = 0
+
+    g_lngStatNodes = 0
+    g_lngStatContainers = 0
+    g_lngStatLeaves = 0
+    g_lngStatMigrated = 0
+    g_lngStatUnsupported = 0
+    g_lngStatSkipped = 0
+    g_lngStatErrors = 0
+End Sub
+
+
+' ---------------------------------------------------------------
+'  BuildResultMessage : friendly summary shown in the final MsgBox.
+' ---------------------------------------------------------------
+' ФОРМИРОВАНИЕ итогового сообщения для MsgBox.
+' Текст с переносами строк (vbCrLf) — отображается в стандартном диалоговом окне.
+
+Private Function BuildResultMessage() As String
+
+    Dim dblPct As Double      ' Процент успешности миграции
+    Dim strMsg As String      ' Накопитель текста сообщения
+
+    ' --- Расчёт процента успеха ---
+    ' Защита от деления на ноль: если листьев = 0, процент остаётся 0
+    If g_lngStatLeaves > 0 Then
+        ' 100# = 100.0 (литерал Double) — заставляет VBA сделать
+        ' деление в плавающей точке, а не целочисленное
+        dblPct = g_lngStatMigrated * 100# / g_lngStatLeaves
+    End If
+
+    ' --- Сборка текста сообщения по блокам ---
+    strMsg = "Migration finished." & vbCrLf & vbCrLf
+    ' Первый блок: статистика узлов
+    strMsg = strMsg & _
+        "Total nodes:    " & g_lngStatNodes & vbCrLf & _
+        "Containers:     " & g_lngStatContainers & vbCrLf & _
+        "Leaves:         " & g_lngStatLeaves & vbCrLf & vbCrLf
+    ' Второй блок: статусы листьев
+    strMsg = strMsg & _
+        "MIGRATED:       " & g_lngStatMigrated & vbCrLf & _
+        "UNSUPPORTED:    " & g_lngStatUnsupported & vbCrLf & _
+        "SKIPPED:        " & g_lngStatSkipped & vbCrLf & _
+        "ERRORS:         " & g_lngStatErrors & vbCrLf & vbCrLf
+    ' Третий блок: процент и время
+    strMsg = strMsg & _
+        "Migration rate: " & Format(dblPct, "0.0") & "%" & vbCrLf & _
+        "Time:           " & Format(Timer - g_dblTimeStart, "0.00") & " s"
+    ' Четвёртый блок: пути к выходным файлам
+    strMsg = strMsg & vbCrLf & vbCrLf & _
+        "Output folder:" & vbCrLf & g_strOutputDir & vbCrLf & vbCrLf & _
+        "Files:" & vbCrLf & _
+        "  - " & Mid(g_strPdixPath, InStrRev(g_strPdixPath, "\") + 1) & vbCrLf & _
+        "  - " & Mid(g_strReportPath, InStrRev(g_strReportPath, "\") + 1)
+    ' InStrRev() ищет "\" с конца строки — это последний разделитель пути,
+    ' Mid(...) после него = только имя файла без папки
+
+    BuildResultMessage = strMsg
+End Function
+
+
+' ============================================================================
+'  SECTION 4 -- FILE I/O
+' ============================================================================
+' СЕКЦИЯ работы с файлами: чтение HTM, запись PDIX.
+
+' ---------------------------------------------------------------
+'  PromptForHtmFile : show file-open dialog filtered to *.htm
+' ---------------------------------------------------------------
+' ПОКАЗ ДИАЛОГА выбора HTM-файла.
+' Возвращает: путь к файлу или "" если пользователь нажал Cancel.
+
+Private Function PromptForHtmFile() As String
+    Dim varRet As Variant
+    ' Application.GetOpenFilename — стандартный диалог Excel,
+    ' возвращает либо String с путём, либо Boolean False при отмене
+    varRet = Application.GetOpenFilename( _
+        FileFilter:="HTM files (*.htm), *.htm", _
+        Title:="Select Honeywell DCS HTM screen file")
+
+    ' Проверяем тип возврата: если Boolean — пользователь нажал Cancel
+    If VarType(varRet) = vbBoolean Then
+        PromptForHtmFile = ""
+    Else
+        ' Иначе — это путь, конвертируем в String
+        PromptForHtmFile = CStr(varRet)
+    End If
+End Function
+
+
+' ---------------------------------------------------------------
+'  ReadHtmFile : read file as CP1250 (DCS Slovak locale).
+' ---------------------------------------------------------------
+' ЧТЕНИЕ HTM-файла в строку.
+' Стратегия: ADODB.Stream с явной кодировкой CP1250 (Windows-1250).
+' Резервный путь: FileSystemObject (без явной кодировки) если ADODB упал.
+
+Private Function ReadHtmFile(ByVal strPath As String) As String
+
+    Dim objStream As Object       ' ADODB.Stream
+    Dim objFso    As Object       ' FileSystemObject (fallback)
+    Dim objTs     As Object       ' TextStream (fallback)
+    Dim strRet    As String       ' Возвращаемая строка
+
+    ' Если ADODB не удалось — прыгаем к метке TryFso
+    On Error GoTo TryFso
+
+    ' --- ОСНОВНОЙ путь: ADODB.Stream с CP1250 ---
+    Set objStream = CreateObject("ADODB.Stream")
+    objStream.Type = 2                              ' 2 = adTypeText
+    objStream.Charset = "Windows-1250"              ' Кодировка словацкого DCS
+    objStream.Open
+    objStream.LoadFromFile strPath                  ' Загрузить файл
+    strRet = objStream.ReadText                     ' Прочитать как строку
+    objStream.Close
+    Set objStream = Nothing
+
+    ReadHtmFile = strRet
+    Exit Function                                   ' Успех — выходим
+
+' --- РЕЗЕРВНЫЙ путь: FileSystemObject ---
+TryFso:
+    ' Если и здесь упадёт — прыгаем к Fail
+    On Error GoTo Fail
+    Set objFso = CreateObject("Scripting.FileSystemObject")
+    ' OpenTextFile(path, 1=ForReading, False=без создания) — открыть на чтение
+    Set objTs = objFso.OpenTextFile(strPath, 1, False)
+    strRet = objTs.ReadAll                          ' Прочитать всё
+    objTs.Close
+    ReadHtmFile = strRet
+    Exit Function
+
+' --- АВАРИЯ: оба пути упали ---
+Fail:
+    ReadHtmFile = ""                                ' Вернуть пустую строку
+End Function
+
+
+' ---------------------------------------------------------------
+'  WritePdixFile : assemble JSON and write as UTF-8 (no BOM).
+'  Uses g_strPdixPath that was computed by InitScreen().
+' ---------------------------------------------------------------
+' ЗАПИСЬ итогового PDIX-файла.
+' Сборка JSON делегирована в BuildPdix(), а сама запись — в WriteUtf8().
+
+Private Sub WritePdixFile(ByVal dictBgData As Object)
+
+    Dim objFso       As Object
+    Dim strBaseName  As String      ' Имя файла без расширения (для поля Name в JSON)
+    Dim strContent   As String      ' Полный текст JSON-документа
+
+    ' Извлекаем "FCC3112" из пути типа "C:\...\FCC3112.htm"
+    Set objFso = CreateObject("Scripting.FileSystemObject")
+    strBaseName = objFso.GetBaseName(g_strSourceHtm)
+
+    ' Собрать полный JSON (заголовок + символы + метаданные)
+    strContent = BuildPdix(dictBgData, strBaseName)
+
+    ' Записать строку на диск в кодировке UTF-8 без BOM
+    WriteUtf8 g_strPdixPath, strContent
+End Sub
+
+
+' ---------------------------------------------------------------
+'  WriteUtf8 : ADODB.Stream write, UTF-8 without BOM.
+' ---------------------------------------------------------------
+' ЗАПИСЬ строки в файл как UTF-8 БЕЗ BOM (Byte Order Mark).
+' PI Vision не любит BOM в начале JSON — пропустим первые 3 байта.
+'
+' Алгоритм: пишем как UTF-8 (с BOM) в первый поток, потом копируем
+' во второй поток БИНАРНО, начиная с позиции 3 (после BOM).
+
+Private Sub WriteUtf8(ByVal strPath As String, ByVal strContent As String)
+
+    Dim objText As Object       ' Текстовый поток с BOM
+    Dim objBin  As Object       ' Бинарный поток (для записи без BOM)
+
+    ' --- Поток 1: записать как текст UTF-8 (Stream автоматически добавит BOM) ---
+    Set objText = CreateObject("ADODB.Stream")
+    objText.Type = 2                                ' 2 = adTypeText
+    objText.Charset = "UTF-8"
+    objText.Open
+    objText.WriteText strContent                    ' Записать строку
+
+    ' --- Переключить тип потока на бинарный и пропустить BOM ---
+    objText.Position = 0                            ' Сначала в начало
+    objText.Type = 1                                ' 1 = adTypeBinary
+    objText.Position = 3                            ' BOM UTF-8 = 3 байта (EF BB BF)
+
+    ' --- Поток 2: бинарный, скопировать туда из позиции 3 ---
+    Set objBin = CreateObject("ADODB.Stream")
+    objBin.Type = 1
+    objBin.Open
+    objText.CopyTo objBin                           ' Копируем всё начиная с позиции 3
+    objText.Close
+
+    ' --- Сохранить бинарный поток в файл (2 = adSaveCreateOverWrite) ---
+    objBin.SaveToFile strPath, 2
+    objBin.Close
+
+    Set objText = Nothing
+    Set objBin = Nothing
+End Sub
+
+
+' ============================================================================
+'  SECTION 5 -- DOM PARSING
+' ============================================================================
+' СЕКЦИЯ парсинга HTML: PreParseBehaviors + LoadHtmlDom + ParseScreenDom.
+
+' ---------------------------------------------------------------
+'  PreParseBehaviors : extract id -> type from raw HTML before
+'                      MSHTML strips the BEHAVIOR token.
+' ---------------------------------------------------------------
+' КЛЮЧЕВАЯ ФУНКЦИЯ архитектуры V4!
+'
+' ПРОБЛЕМА: Honeywell хранит тип каждой фигуры в проприетарной CSS-инструкции
+' BEHAVIOR: url(#HDXVectorFactory#line). Когда MSHTML парсит HTML, он
+' ВЫРЕЗАЕТ всё, чего "не понимает" — в том числе эту инструкцию.
+' После DOM мы не сможем узнать тип фигуры.
+'
+' РЕШЕНИЕ: пройтись по СЫРОЙ строке ДО парсинга, найти каждый <div>,
+' извлечь его id и BEHAVIOR-тип, сохранить в словарь { id -> тип }.
+' Потом, при обходе DOM-дерева, для каждого элемента просто смотрим
+' в этот словарь.
+'
+' Возвращает Scripting.Dictionary { "line001" -> "line", "rect003" -> "rect", ... }
+
+Private Function PreParseBehaviors(ByVal strHtml As String) As Object
+
+    Dim dictRes   As Object         ' Результирующий словарь
+    Dim lngPos    As Long           ' Текущая позиция в строке
+    Dim lngIdSt   As Long           ' Позиция, где найден атрибут id=
+    Dim lngBehSt  As Long           ' Позиция, где найдено BEHAVIOR:
+    Dim lngEndDiv As Long           ' Позиция закрывающего > тега DIV
+    Dim strId     As String         ' Извлечённое значение id
+    Dim strChunk  As String         ' Кусок строки между <DIV и >
+    Dim strType   As String         ' Извлечённый тип BEHAVIOR
+
+    ' --- Создать пустой словарь с регистронезависимым сравнением ---
+    Set dictRes = CreateObject("Scripting.Dictionary")
+    dictRes.CompareMode = 1                ' TextCompare = регистронезависимый
+
+    ' --- ГЛАВНЫЙ ЦИКЛ: ищем каждый <DIV в строке ---
+    lngPos = 1
+    Do
+        ' Найти следующее вхождение "<DIV" начиная с lngPos.
+        ' vbTextCompare = регистронезависимый поиск ("<div" и "<DIV" одинаково)
+        lngPos = InStr(lngPos, strHtml, "<DIV", vbTextCompare)
+        ' Если больше не нашли — выйти из цикла
+        If lngPos = 0 Then Exit Do
+
+        ' Найти конец этого тега — символ ">"
+        lngEndDiv = InStr(lngPos, strHtml, ">")
+        ' Если HTML битый и нет закрывающего > — тоже выйти
+        If lngEndDiv = 0 Then Exit Do
+
+        ' Извлечь весь тег как кусок: <DIV id="..." style="..." ...>
+        strChunk = Mid(strHtml, lngPos, lngEndDiv - lngPos + 1)
+
+        ' --- Найти и извлечь id ---
+        lngIdSt = InStr(1, strChunk, "id=", vbTextCompare)
+        If lngIdSt > 0 Then
+            ' Передаём позицию ПОСЛЕ "id=" (3 символа)
+            strId = ExtractAttrValue(strChunk, lngIdSt + 3)
+        Else
+            strId = ""        ' id нет — пустая строка
+        End If
+
+        ' --- Найти и извлечь тип из BEHAVIOR ---
+        lngBehSt = InStr(1, strChunk, "BEHAVIOR:", vbTextCompare)
+        ' Условие: должны быть И BEHAVIOR, И id (иначе нечего записывать)
+        If lngBehSt > 0 And strId <> "" Then
+            strType = ExtractBehaviorType(strChunk, lngBehSt)
+            If strType <> "" Then
+                ' Проверка от дубликатов — Dictionary не позволяет добавить дубль
+                If Not dictRes.Exists(LCase(strId)) Then
+                    dictRes.Add LCase(strId), strType
+                End If
+            End If
+        End If
+
+        ' --- Перейти к следующему тегу: сдвинуть позицию за закрывающий > ---
+        lngPos = lngEndDiv + 1
+    Loop
+
+    ' Вернуть словарь
+    Set PreParseBehaviors = dictRes
+End Function
+
+
+' --- ИЗВЛЕЧЕНИЕ значения атрибута из строки тега ---
+' Поддерживает три случая:
+'   1) id="value" (двойные кавычки)
+'   2) id='value' (одинарные кавычки)
+'   3) id=value (без кавычек — до первого пробела или >)
+Private Function ExtractAttrValue(ByVal strChunk As String, _
+                                   ByVal lngStart As Long) As String
+
+    Dim lngLen As Long, lngI As Long
+    Dim strCh  As String, strQ As String, strVal As String
+
+    lngLen = Len(strChunk)
+    ' Защита: позиция за пределами строки
+    If lngStart > lngLen Then Exit Function
+
+    ' Прочитать первый символ после "id="
+    strCh = Mid(strChunk, lngStart, 1)
+
+    If strCh = """" Or strCh = "'" Then
+        ' --- ВАРИАНТ 1-2: значение в кавычках ---
+        strQ = strCh                          ' Запомнить тип кавычки
+        lngI = lngStart + 1                   ' Начать со следующего символа
+        ' Читать символы до следующей такой же кавычки
+        Do While lngI <= lngLen
+            strCh = Mid(strChunk, lngI, 1)
+            If strCh = strQ Then Exit Do      ' Нашли закрывающую кавычку
+            strVal = strVal & strCh           ' Накопить символ
+            lngI = lngI + 1
+        Loop
+    Else
+        ' --- ВАРИАНТ 3: значение без кавычек ---
+        lngI = lngStart
+        ' Читать до пробела, > или табуляции
+        Do While lngI <= lngLen
+            strCh = Mid(strChunk, lngI, 1)
+            If strCh = " " Or strCh = ">" Or strCh = vbTab Then Exit Do
+            strVal = strVal & strCh
+            lngI = lngI + 1
+        Loop
+    End If
+
+    ExtractAttrValue = strVal
+End Function
+
+
+' --- ИЗВЛЕЧЕНИЕ типа из BEHAVIOR: url(#HDXVectorFactory#TYPE) ---
+' Алгоритм: находим первый "#", потом второй "#", потом ")".
+' Между вторым "#" и ")" — наш тип.
+
+Private Function ExtractBehaviorType(ByVal strChunk As String, _
+                                      ByVal lngBehStart As Long) As String
+
+    Dim lngHash1 As Long, lngHash2 As Long, lngClose As Long
+
+    ' Первый "#" (начало "#HDXVectorFactory")
+    lngHash1 = InStr(lngBehStart, strChunk, "#")
+    If lngHash1 = 0 Then Exit Function
+
+    ' Второй "#" (между "HDXVectorFactory" и типом)
+    lngHash2 = InStr(lngHash1 + 1, strChunk, "#")
+    If lngHash2 = 0 Then Exit Function
+
+    ' Закрывающая скобка ")"
+    lngClose = InStr(lngHash2 + 1, strChunk, ")")
+    If lngClose = 0 Then Exit Function
+
+    ' Извлечь подстроку между lngHash2 и lngClose, привести к нижнему регистру
+    ExtractBehaviorType = LCase(Trim(Mid(strChunk, lngHash2 + 1, _
+                                          lngClose - lngHash2 - 1)))
+End Function
+
+
+' --- ПОСТРОЕНИЕ DOM-дерева через MSHTML ---
+' MSHTML — это HTML-парсер Windows, встроенный в систему. Используется
+' через COM-объект "htmlfile". НЕ требует установки Internet Explorer.
+
+Private Function LoadHtmlDom(ByVal strHtml As String) As Object
+
+    Dim objDoc As Object
+
+    On Error GoTo Fail
+
+    ' --- Создать пустой HTML-документ ---
+    Set objDoc = CreateObject("htmlfile")
+    ' designMode = "On" нужно для обхода защиты MSHTML на запись содержимого
+    objDoc.designMode = "On"
+    ' Передать содержимое — MSHTML парсит и строит дерево
+    objDoc.write strHtml
+    objDoc.Close
+    ' Выключить designMode — теперь объект "только для чтения"
+    objDoc.designMode = "Off"
+
+    Set LoadHtmlDom = objDoc
+    Exit Function
+
+Fail:
+    ' На ошибке — вернуть Nothing (вызывающий код проверит и выйдет с MsgBox)
+    Set LoadHtmlDom = Nothing
+End Function
+
+
+' --- ИЗВЛЕЧЕНИЕ параметров канваса (background, размер) ---
+' Возвращает словарь { width, height, background-color }.
+' Источник данных: элемент с id="Background" или (запасной) id="Page".
+
+Private Function ParseScreenDom(ByVal objDoc As Object) As Object
+
+    Dim dictRes  As Object
+    Dim objBg    As Object       ' Сам элемент канваса
+    Dim strStyle As String       ' Атрибут style="..."
+    Dim dblW     As Double, dblH As Double
+    Dim strBg    As String       ' Цвет фона
+
+    ' --- Создать словарь с регистронезависимым сравнением ---
+    Set dictRes = CreateObject("Scripting.Dictionary")
+    dictRes.CompareMode = 1
+
+    ' --- Найти элемент канваса: сначала id="Background", если нет — "Page" ---
+    Set objBg = objDoc.getElementById("Background")
+    If objBg Is Nothing Then Set objBg = objDoc.getElementById("Page")
+
+    ' --- Если нашли — извлечь из style="width:1280px;height:1024px;..." ---
+    If Not objBg Is Nothing Then
+        ' "" & ... — защита от Null (если атрибута нет, получим "")
+        strStyle = "" & objBg.getAttribute("style")
+        ' Парсеры извлекают конкретные значения по имени свойства
+        dblW = ParseStylePx(strStyle, "width")
+        dblH = ParseStylePx(strStyle, "height")
+        strBg = ParseStyleColor(strStyle, "background-color")
+    End If
+
+    ' --- Значения по умолчанию, если что-то не удалось извлечь ---
+    If dblW <= 0 Then dblW = PIV_MAX_WIDTH
+    If dblH <= 0 Then dblH = PIV_MAX_HEIGHT
+    If strBg = "" Then strBg = DEFAULT_BG_COLOR
+
+    ' --- Сохранить в словарь и вернуть ---
+    dictRes("width") = dblW
+    dictRes("height") = dblH
+    dictRes("background-color") = strBg
+
+    Set ParseScreenDom = dictRes
+End Function
+
+
+' --- РАСЧЁТ коэффициента масштабирования HTM -> PDIX ---
+' Канвас HTM может быть размером 1280x1024, 1920x1080 и т.д.
+' Канвас PI Vision — фиксированный 1667.68 x 708.66.
+' Берём МЕНЬШЕЕ из (PIV_W/HTM_W) и (PIV_H/HTM_H) — чтобы вписать
+' пропорционально, без искажений.
+
+Private Sub CalculateScaleRatio(ByVal dictBg As Object)
+
+    Dim dblW As Double, dblH As Double       ' Размеры HTM
+    Dim dblRW As Double, dblRH As Double     ' Коэффициенты по X и Y
+
+    dblW = CDbl(dictBg("width"))
+    dblH = CDbl(dictBg("height"))
+
+    ' --- Защита от деления на ноль ---
+    If dblW <= 0 Or dblH <= 0 Then
+        g_dblScaleRatio = 1#         ' 1.0 — без масштабирования
+        Exit Sub
+    End If
+
+    ' Коэффициенты по двум осям
+    dblRW = PIV_MAX_WIDTH / dblW
+    dblRH = PIV_MAX_HEIGHT / dblH
+
+    ' --- Взять МЕНЬШЕЕ — это и будет наш единый масштаб ---
+    ' Это гарантирует, что обе размерности влезут в холст
+    If dblRW < dblRH Then
+        g_dblScaleRatio = dblRW
+    Else
+        g_dblScaleRatio = dblRH
+    End If
+End Sub
+
+
+' ============================================================================
+'  SECTION 6 -- RECURSIVE TRAVERSAL
+' ============================================================================
+' СЕКЦИЯ РЕКУРСИВНОГО ОБХОДА ДЕРЕВА — ядро алгоритма миграции.
+
+' --- Точка входа в обход дерева ---
+' Найти корень (id="Page"), создать стартовый словарь свойств, запустить рекурсию.
+Private Sub TraverseFromPage(ByVal objDoc As Object)
+
+    Dim objPage  As Object       ' Корневой узел дерева
+    Dim objDivs  As Object       ' Все DIV-элементы (для подсчёта общего числа)
+    Dim dictRoot As Object       ' Начальный словарь свойств (пустой / sentinel)
+
+    ' --- Найти корневой DIV (id="Page") ---
+    Set objPage = objDoc.getElementById("Page")
+    ' Если такого нет — взять весь <body>
+    If objPage Is Nothing Then Set objPage = objDoc.body
+    ' Если и body нет — экран пустой, выходим
+    If objPage Is Nothing Then Exit Sub
+
+    ' --- Посчитать ОБЩЕЕ число DIV-элементов (для прогресс-бара) ---
+    Set objDivs = objDoc.getElementsByTagName("DIV")
+    g_lngTotalDivs = objDivs.Length
+
+    ' --- Создать стартовый словарь свойств (все значения = sentinel) ---
+    Set dictRoot = NewPropDict()
+
+    ' --- ЗАПУСК РЕКУРСИИ с глубиной 0 ---
+    TraverseNode objPage, dictRoot, 0
+End Sub
+
+
+' ---------------------------------------------------------------
+'  TraverseNode : recursive heart of the converter (V4.1).
+'  - read own props + merge with inherited
+'  - log row to TreeView buffer
+'  - if leaf -> ConvertLeaf (which logs Mapping)
+'  - else    -> recurse into DIV children
+' ---------------------------------------------------------------
+' РЕКУРСИВНОЕ СЕРДЦЕ КОНВЕРТЕРА.
+'
+' На каждом узле:
+'   1. Объединить свои свойства со свойствами родителя (наследование)
+'   2. Записать строку в буфер TreeView (для отчёта)
+'   3. Подсчитать детей-DIV
+'   4. Если детей нет -> ЛИСТ -> ConvertLeaf (написать PDIX-символ)
+'   5. Если есть -> КОНТЕЙНЕР -> рекурсивно обойти каждого ребёнка-DIV
+'
+' Параметры:
+'   objNode    : текущий узел DOM
+'   dictParent : словарь свойств, унаследованных от родителя
+'   lngDepth   : глубина в дереве (0 = корень)
+
+Private Sub TraverseNode(ByVal objNode As Object, _
+                          ByVal dictParent As Object, _
+                          ByVal lngDepth As Long)
+
+    Dim dictMerged   As Object       ' Объединённые свойства (родитель + свои)
+    Dim objChildren  As Object       ' Коллекция детей этого узла
+    Dim lngChildCnt  As Long         ' Количество детей-DIV
+    Dim objChild     As Object       ' Текущий ребёнок в цикле
+    Dim lngI         As Long
+    Dim strRole      As String       ' "LEAF" или "CONTAINER"
+    Dim strTagName   As String       ' Имя тега (DIV / BODY / SCRIPT / ...)
+
+    ' --- Защита от Nothing (например, MSHTML вернул null) ---
+    If objNode Is Nothing Then Exit Sub
+
+    ' Инкрементировать общий счётчик обойдённых узлов
+    g_lngStatNodes = g_lngStatNodes + 1
+
+    ' --- 1. Build merged property dict (own + inherited) ---
+    ' Объединить свойства родителя со СВОИМИ собственными свойствами.
+    ' Правила:
+    '   LineColor, LineWidth, FillColor — ребёнок ПЕРЕЗАПИСЫВАЕТ родителя
+    '   Rotation, offset_left, offset_top — АККУМУЛИРУЮТСЯ (складываются)
+    Set dictMerged = MergeProperties(objNode, dictParent)
+
+    ' --- 2. Read this node's tag name (DIV / BODY / SCRIPT / ...) ---
+    ' Получить имя тега. On Error Resume Next — на случай если у узла нет .tagName
+    ' "" & ... — защита от Null
+    On Error Resume Next
+    strTagName = "" & objNode.tagName
+    On Error GoTo 0
+
+    ' --- 3. Count DIV children directly under this node ---
+    ' Получить коллекцию ВСЕХ детей и подсчитать только DIV'ы.
+    ' SCRIPT, STYLE и др. — игнорируются (они не графические)
+    Set objChildren = objNode.Children
+    lngChildCnt = CountDivChildren(objChildren)
+
+    ' --- 4. Determine role ---
+    ' КЛЮЧЕВОЕ ПРАВИЛО V4: 0 детей-DIV = ЛИСТ, 1+ = КОНТЕЙНЕР
+    If lngChildCnt = 0 Then
+        strRole = "LEAF"
+        g_lngStatLeaves = g_lngStatLeaves + 1
+    Else
+        strRole = "CONTAINER"
+        g_lngStatContainers = g_lngStatContainers + 1
+    End If
+
+    ' --- 5. Log to TreeView buffer (ALL nodes, leaf or container) ---
+    ' Каждый узел записывается в TreeView (для аудита и отладки)
+    LogTreeNode dictMerged, strTagName, lngDepth, strRole
+
+    ' --- 6. Leaf vs container action ---
+    If lngChildCnt = 0 Then
+        ' ЛИСТ: попытаться конвертировать в PDIX-символ
+        ConvertLeaf objNode, dictMerged, strTagName, lngDepth
+    Else
+        ' КОНТЕЙНЕР: НЕ пишется в PDIX, только передаёт свойства детям.
+        ' Записать в Mapping как "CONTAINER passthrough" (статус STATUS_CONTAINER)
+        LogMapping dictMerged, strTagName, "CONTAINER", _
+                   STATUS_CONTAINER, "", "passes properties to children"
+
+        ' --- РЕКУРСИЯ: обойти каждого ребёнка-DIV ---
+        For lngI = 0 To objChildren.Length - 1
+            Set objChild = objChildren(lngI)
+            ' Игнорировать не-DIV (SCRIPT, STYLE и т.п.)
+            If TagIsDiv(objChild) Then
+                ' Рекурсивный вызов с глубиной +1 и текущими объединёнными свойствами
+                ' Объединённые свойства dictMerged становятся "родительскими" для ребёнка
+                TraverseNode objChild, dictMerged, lngDepth + 1
+            End If
+        Next lngI
+    End If
+
+    ' --- 7. Cooperative yield to Excel UI ---
+    ' Каждые DOEVENTS_EVERY (=25) узлов делаем DoEvents — это даёт Excel
+    ' возможность обновить status bar и среагировать на Esc от пользователя.
+    g_lngProcessed = g_lngProcessed + 1
+    If (g_lngProcessed Mod DOEVENTS_EVERY) = 0 Then
+        Application.StatusBar = "Traversing... " & _
+            g_lngProcessed & " / " & g_lngTotalDivs
+        DoEvents
+    End If
+End Sub
+
+
+' ---------------------------------------------------------------
+'  NewPropDict : empty property dictionary with sentinel values.
+' ---------------------------------------------------------------
+' СОЗДАНИЕ "пустого" словаря свойств с sentinel-значениями.
+' Все строковые свойства = "", все числовые = 0.
+' Это начальное состояние для корня дерева — у него нет родителя.
+
+Private Function NewPropDict() As Object
+
+    Dim dict As Object
+
+    Set dict = CreateObject("Scripting.Dictionary")
+    dict.CompareMode = 1               ' Регистронезависимое сравнение ключей
+
+    ' --- Инициализация всех 17 ключей значениями по умолчанию ---
+    dict("id") = ""
+    dict("type") = TYPE_UNKNOWN
+    dict("left") = 0#                  ' 0# = literal Double (0.0)
+    dict("top") = 0#
+    dict("width") = 0#
+    dict("height") = 0#
+    dict("rotation") = 0#
+    dict("linecolor") = ""
+    dict("linewidth") = 1#             ' Толщина по умолчанию = 1 (не 0!)
+    dict("fillcolor") = ""
+    dict("points") = ""
+    dict("startarrow") = 0
+    dict("endarrow") = 0
+    dict("text") = ""
+    dict("dcs_tag") = ""
+    dict("offset_left") = 0#           ' Накопленный сдвиг от родителей
+    dict("offset_top") = 0#
+
+    Set NewPropDict = dict
+End Function
+
+
+' ---------------------------------------------------------------
+'  MergeProperties : copy parent dict, overlay own values; offsets
+'                    and rotation accumulate.
+' ---------------------------------------------------------------
+' ОБЪЕДИНЕНИЕ свойств родителя и собственных свойств узла.
+'
+' Алгоритм:
+'   1. Скопировать все свойства родителя в новый словарь
+'   2. Прочитать собственные свойства этого узла (ReadOwnProperties)
+'   3. АККУМУЛИРОВАТЬ rotation, offset_left, offset_top (сложить с родительскими)
+'   4. ПЕРЕЗАПИСАТЬ все остальные свойства (если своё значение задано)
+
+Private Function MergeProperties(ByVal objNode As Object, _
+                                  ByVal dictParent As Object) As Object
+
+    Dim dictRes As Object, dictOwn As Object
+    Dim varKey  As Variant       ' Variant нужен для For Each по Dictionary
+
+    ' --- Шаг 1: создать новый словарь и скопировать в него родительские свойства ---
+    Set dictRes = NewPropDict()
+    For Each varKey In dictParent.Keys
+        dictRes(varKey) = dictParent(varKey)
+    Next varKey
+
+    ' --- Шаг 2: прочитать собственные свойства узла ---
+    Set dictOwn = ReadOwnProperties(objNode)
+
+    ' --- Шаг 3: АККУМУЛЯЦИЯ ---
+    ' Поворот: ребёнок повёрнут на 30, родитель уже на 45 -> итого 75
+    dictRes("rotation") = SafeDbl(dictRes("rotation")) + SafeDbl(dictOwn("rotation"))
+    ' Сдвиг: position:absolute относительно родителя -> накапливаем для абсолютной позиции
+    dictRes("offset_left") = SafeDbl(dictRes("offset_left")) + SafeDbl(dictOwn("left"))
+    dictRes("offset_top") = SafeDbl(dictRes("offset_top")) + SafeDbl(dictOwn("top"))
+
+    ' --- Шаг 4: ОТМЕНА родительских значений своими (если они заданы) ---
+    ' OverrideIfPresent: если у dictOwn значение не пустое — записать в dictRes
+    OverrideIfPresent dictRes, dictOwn, "id"
+    OverrideIfPresent dictRes, dictOwn, "type"
+    OverrideIfPresent dictRes, dictOwn, "left"
+    OverrideIfPresent dictRes, dictOwn, "top"
+    OverrideIfPresent dictRes, dictOwn, "width"
+    OverrideIfPresent dictRes, dictOwn, "height"
+    OverrideIfPresent dictRes, dictOwn, "linecolor"      ' Override
+    OverrideIfPresent dictRes, dictOwn, "linewidth"      ' Override
+    OverrideIfPresent dictRes, dictOwn, "fillcolor"      ' Override
+    OverrideIfPresent dictRes, dictOwn, "points"
+    OverrideIfPresent dictRes, dictOwn, "startarrow"
+    OverrideIfPresent dictRes, dictOwn, "endarrow"
+    OverrideIfPresent dictRes, dictOwn, "text"
+    OverrideIfPresent dictRes, dictOwn, "dcs_tag"
+
+    Set MergeProperties = dictRes
+End Function
+
+
+' --- ВСПОМОГАТЕЛЬНАЯ функция: записать значение в словарь-приёмник,
+'     но только если оно НЕ пустое в словаре-источнике ---
+' Это и есть логика "child overrides parent": если ребёнок задал своё значение,
+' оно перезаписывает родительское; иначе остаётся родительское.
+
+Private Sub OverrideIfPresent(ByVal dictDst As Object, _
+                               ByVal dictSrc As Object, _
+                               ByVal strKey As String)
+
+    Dim varVal As Variant
+
+    ' Если ключа в источнике нет — выйти
+    If Not dictSrc.Exists(strKey) Then Exit Sub
+    varVal = dictSrc(strKey)
+
+    ' --- Проверка "пустоты" зависит от типа значения ---
+    Select Case VarType(varVal)
+        Case vbString
+            ' Для строки: пусто = ""
+            If CStr(varVal) <> "" Then dictDst(strKey) = varVal
+        Case vbDouble, vbSingle, vbInteger, vbLong
+            ' Для числа: пусто = 0 (sentinel)
+            If CDbl(varVal) <> 0 Then dictDst(strKey) = varVal
+        Case Else
+            ' Для прочих типов — копировать как есть
+            dictDst(strKey) = varVal
+    End Select
+End Sub
+
+
+' ---------------------------------------------------------------
+' ReadOwnProperties : читает свойства, заданные ИМЕННО на этом узле
+' (без наследования от родителя). Источники:
+'   - атрибут id           -> dict("id")
+'   - атрибут style        -> left, top, width, height
+'   - атрибут hdxproperties -> rotation, linecolor, linewidth, fillcolor,
+'                              points, startarrow, endarrow, dcs_tag
+'   - innerText             -> text
+' Также определяет тип элемента через DetectElementType().
+
+Private Function ReadOwnProperties(ByVal objNode As Object) As Object
+
+    Dim dict     As Object
+    Dim strId    As String, strStyle As String
+    Dim strHdx   As String, strType  As String
+
+    Set dict = NewPropDict()
+
+    ' --- Прочитать три ключевых атрибута ---
+    ' On Error Resume Next нужен потому, что не у всех узлов есть getAttribute
+    ' (например, текстовые узлы или комментарии)
+    On Error Resume Next
+    strId = "" & objNode.getAttribute("id")
+    strStyle = "" & objNode.getAttribute("style")
+    strHdx = "" & objNode.getAttribute("hdxproperties")
+    On Error GoTo 0
+
+    ' --- Записать id и определить тип ---
+    dict("id") = strId
+    strType = DetectElementType(strId, strHdx, strStyle)
+    dict("type") = strType
+
+    ' --- Извлечь координаты из style="left:120px;top:50px;..." ---
+    dict("left") = ParseStylePx(strStyle, "left")
+    dict("top") = ParseStylePx(strStyle, "top")
+    dict("width") = ParseStylePx(strStyle, "width")
+    dict("height") = ParseStylePx(strStyle, "height")
+
+    ' --- Извлечь HDX-свойства ---
+    ' hdxproperties = "rotation:30;linecolor:#FF0000;linewidth:2;..."
+    dict("rotation") = ParseHdxNum(strHdx, "rotation")
+
+    dict("linecolor") = ParseHdxStr(strHdx, "linecolor")
+    dict("linewidth") = ParseHdxNum(strHdx, "linewidth")
+    ' Защита: если толщина = 0 (не задана), установить 1
+    If dict("linewidth") = 0 Then dict("linewidth") = 1
+    dict("fillcolor") = ParseHdxStr(strHdx, "fillcolor")
+
+    dict("points") = ParseHdxStr(strHdx, "points")
+    dict("startarrow") = ParseHdxNum(strHdx, "startarrow")
+    dict("endarrow") = ParseHdxNum(strHdx, "endarrow")
+
+    ' --- Извлечь текст узла (для типа TEXT / VALUE) ---
+    On Error Resume Next
+    dict("text") = "" & objNode.innerText
+    On Error GoTo 0
+
+    ' --- Извлечь привязку к DCS-тегу (для индикаторов значений) ---
+    dict("dcs_tag") = ParseHdxTag(strHdx)
+
+    Set ReadOwnProperties = dict
+End Function
+
+
+' ---------------------------------------------------------------
+' DetectElementType : определение типа элемента в 4 этапа.
+' Стратегия каскадного fallback:
+'   Этап 1: словарь g_dictBehaviors (PreParseBehaviors) — САМЫЙ надёжный
+'   Этап 2: inline BEHAVIOR в атрибуте style (редко переживает MSHTML)
+'   Этап 3: эвристика по префиксу id ("line_001" -> line)
+'   Этап 4: подсчёт точек ("points:0,0,100,100" -> line, 4 токена)
+'
+' Если все этапы не сработали — возвращает TYPE_UNKNOWN ("").
+
+Private Function DetectElementType(ByVal strId As String, _
+                                    ByVal strHdx As String, _
+                                    ByVal strStyle As String) As String
+
+    Dim strRet As String, strLid As String
+
+    ' --- Этап 1: PreParse dict ---
+    ' Если словарь существует и содержит наш id — берём оттуда (самый надёжный)
+    If Not g_dictBehaviors Is Nothing Then
+        If g_dictBehaviors.Exists(LCase(strId)) Then
+            DetectElementType = g_dictBehaviors(LCase(strId))
+            Exit Function
+        End If
+    End If
+
+    ' --- Этап 2: inline BEHAVIOR (редко переживает MSHTML, но проверим) ---
+    strRet = ExtractBehaviorTypeAnywhere(strStyle)
+    If strRet <> "" Then DetectElementType = strRet: Exit Function
+
+    ' --- Этап 3: эвристика по префиксу id ---
+    ' Если id начинается с известного префикса — считаем, что это такой элемент.
+    ' ВАЖНО: polyline ПЕРЕД line, потому что "line" — подстрока "polyline"!
+    strLid = LCase(strId)
+    If LCase(Left(strLid, 8)) = "polyline" Then DetectElementType = TYPE_POLYLINE: Exit Function
+    If Left(strLid, 4) = "line" Then DetectElementType = TYPE_LINE: Exit Function
+    If Left(strLid, 4) = "rect" Then DetectElementType = TYPE_RECT: Exit Function
+    If Left(strLid, 4) = "oval" Then DetectElementType = TYPE_OVAL: Exit Function
+    If Left(strLid, 4) = "text" Then DetectElementType = TYPE_TEXT: Exit Function
+    If Left(strLid, 5) = "value" Then DetectElementType = TYPE_VALUE: Exit Function
+
+    ' --- Этап 4: подсчёт количества точек ---
+    ' Последняя попытка: если есть атрибут points, по числу токенов угадать тип.
+    ' 4 токена (X1 Y1 X2 Y2) = LINE
+    ' 6+ токенов (X1 Y1 X2 Y2 X3 Y3 ...) = POLYLINE
+    Dim strPts As String, arrPts() As String
+    strPts = ParseHdxStr(strHdx, "points")
+    If strPts <> "" Then
+        arrPts = Split(strPts, " ")
+        ' UBound - LBound + 1 = количество элементов массива
+        If UBound(arrPts) - LBound(arrPts) + 1 = 4 Then
+            DetectElementType = TYPE_LINE: Exit Function
+        ElseIf UBound(arrPts) - LBound(arrPts) + 1 >= 6 Then
+            DetectElementType = TYPE_POLYLINE: Exit Function
+        End If
+    End If
+
+    ' Ничего не подошло — возвращаем sentinel "неизвестно"
+    DetectElementType = TYPE_UNKNOWN
+End Function
+
+
+' --- Поиск BEHAVIOR в любой строке (обёртка для повторного использования) ---
+Private Function ExtractBehaviorTypeAnywhere(ByVal strInput As String) As String
+    Dim lngB As Long
+    lngB = InStr(1, strInput, "BEHAVIOR:", vbTextCompare)
+    If lngB = 0 Then Exit Function
+    ExtractBehaviorTypeAnywhere = ExtractBehaviorType(strInput, lngB)
+End Function
+
+
+' --- Проверка: является ли узел DIV-ом? ---
+' Используется при обходе детей — фильтр от SCRIPT, STYLE и т.п.
+Private Function TagIsDiv(ByVal objNode As Object) As Boolean
+    On Error Resume Next
+    TagIsDiv = (UCase(objNode.tagName) = "DIV")
+End Function
+
+
+' --- Подсчёт детей-DIV в коллекции ---
+' Возвращает количество элементов с tagName="DIV" среди детей.
+' Используется в TraverseNode для определения роли (LEAF/CONTAINER).
+Private Function CountDivChildren(ByVal objChildren As Object) As Long
+    Dim lngI As Long, lngCnt As Long
+    On Error Resume Next
+    ' Цикл по всем детям коллекции
+    For lngI = 0 To objChildren.Length - 1
+        ' Если этот ребёнок — DIV, увеличить счётчик
+        If TagIsDiv(objChildren(lngI)) Then lngCnt = lngCnt + 1
+    Next lngI
+    CountDivChildren = lngCnt
+End Function
+
+
+' ============================================================================
+'  SECTION 7 -- LEAF CONVERSION (with mapping logging)
+' ============================================================================
+' СЕКЦИЯ КОНВЕРСИИ ЛИСТЬЕВ — преобразование одного узла DOM в JSON-символ PDIX.
+
+' ---------------------------------------------------------------
+'  ConvertLeaf : dispatch on type and log outcome to Mapping sheet.
+' ---------------------------------------------------------------
+' ДИСПЕТЧЕР конверсии. По типу элемента (определён в dictMerged("type"))
+' вызывает соответствующий конвертер. Если тип не поддерживается или
+' конверсия не удалась — записывает соответствующий статус в Mapping.
+'
+' Пять возможных исходов (статусов):
+'   MIGRATED    — успешно конвертирован, JSON добавлен в g_arrSymbols
+'   UNSUPPORTED — тип не распознан или не реализован
+'   SKIPPED     — конверсия не прошла валидацию (например, мало точек)
+'   ERROR       — runtime error в процессе конверсии
+'   CONTAINER   — не возникает здесь, только в TraverseNode для контейнеров
+
+Private Sub ConvertLeaf(ByVal objNode As Object, _
+                         ByVal dictMerged As Object, _
+                         ByVal strTagName As String, _
+                         ByVal lngDepth As Long)
+
+    Dim strType    As String       ' Тип элемента
+    Dim strJson    As String       ' Результат конверсии — JSON-строка символа
+    Dim strSymName As String       ' Имя символа в PDIX ("Symbol1", "Symbol2", ...)
+    Dim strNote    As String       ' Заметка/причина при skipped/error
+
+    ' --- Перехват ошибок: при любом исключении -> метка HandleError ниже ---
+    On Error GoTo HandleError
+
+    ' --- Прочитать тип, нормализовать в нижний регистр ---
+    strType = LCase(SafeStr(dictMerged("type")))
+
+    ' --- ДИСПЕТЧЕР по типу элемента ---
+    Select Case strType
+        Case TYPE_LINE, TYPE_POLYLINE
+            ' Линия и полилиния обрабатываются одной функцией —
+            ' различаются только количеством точек
+            strJson = ConvertLineToSymbol(dictMerged, strNote)
+
+        Case TYPE_RECT
+            ' Прямоугольник
+            strJson = ConvertRectToSymbol(dictMerged)
+
+        Case TYPE_OVAL
+            ' Овал — это прямоугольник с заменой "rectangle" на "ellipse"
+            strJson = ConvertOvalToSymbol(dictMerged)
+
+        Case TYPE_TEXT, TYPE_VALUE
+            ' Текст и индикатор значения — оба обрабатываются как текст
+            strJson = ConvertTextToSymbol(dictMerged)
+
+        Case Else
+            ' --- UNSUPPORTED: type not recognized or not handled ---
+            ' Тип не один из поддерживаемых (например, "valve", "arc",
+            ' "polygon", "bezier", "wedge", "trend" — пока не реализованы)
+            g_lngStatUnsupported = g_lngStatUnsupported + 1
+            LogMapping dictMerged, strTagName, "LEAF", STATUS_UNSUPPORTED, _
+                       "", "type='" & SafeStr(dictMerged("type")) & "' not handled"
+            Exit Sub
+    End Select
+
+    ' --- Проверка: конвертер вернул что-то осмысленное? ---
+    If strJson = "" Then
+        ' SKIPPED: тип поддерживается, но конверсия не получилась
+        ' Например: ConvertLineToSymbol вернул "" если точек < 4
+        g_lngStatSkipped = g_lngStatSkipped + 1
+        If strNote = "" Then strNote = "conversion returned empty"
+        LogMapping dictMerged, strTagName, "LEAF", STATUS_SKIPPED, _
+                   "", strNote
+        Exit Sub
+    End If
+
+    ' --- MIGRATED: успех. Добавить JSON в массив g_arrSymbols ---
+    EnsureSymCapacity                           ' Расширить массив если нужно
+    g_arrSymbols(g_lngSymIdx) = strJson         ' Записать JSON
+    g_lngSymIdx = g_lngSymIdx + 1               ' Сдвинуть индекс
+    strSymName = "Symbol" & g_lngSymIdx         ' Имя символа для отчёта
+
+    ' Инкрементировать счётчик успешных миграций
+    g_lngStatMigrated = g_lngStatMigrated + 1
+    ' Записать в Mapping строку успеха
+    LogMapping dictMerged, strTagName, "LEAF", STATUS_MIGRATED, _
+               strSymName, ""
+    Exit Sub
+
+' --- МЕТКА HandleError: сюда попадаем при любом runtime error выше ---
+HandleError:
+    g_lngStatErrors = g_lngStatErrors + 1
+    ' Записать ошибку в Mapping с описанием от VBA
+    LogMapping dictMerged, strTagName, "LEAF", STATUS_ERROR, _
+               "", "Err " & Err.Number & ": " & Err.Description
+    Err.Clear            ' Очистить ошибку, чтобы не "утекла" дальше
+End Sub
+
+
+' --- Гарантия достаточного размера массива символов ---
+' Если в массиве осталось мало места — увеличить вдвое.
+' Используется ReDim Preserve (одномерный массив, безопасно).
+Private Sub EnsureSymCapacity()
+    If g_lngSymIdx >= UBound(g_arrSymbols) - 1 Then
+        ReDim Preserve g_arrSymbols(UBound(g_arrSymbols) * 2 + 1)
+    End If
+End Sub
+
+
+' ---------------------------------------------------------------
+'  ConvertLineToSymbol : line OR polyline.  strNote is set on
+'  validation failures so the Mapping row gets a useful reason.
+' ---------------------------------------------------------------
+' КОНВЕРТЕР линий и полилиний — основная рабочая лошадь V4.
+'
+' Алгоритм:
+'   1. Прочитать строку точек "0,0 100,100"
+'   2. Разбить на токены и проверить валидность (минимум 4 токена, чётное)
+'   3. Перевести проценты в абсолютные координаты PIV
+'   4. Найти границы (min/max по X и Y)
+'   5. Рассчитать bounding box с учётом margin от толщины линии
+'   6. Координаты точек выразить относительно bounding box
+'   7. Сформировать JSON: для 2 точек = "line", для 3+ = "polyline"
+'
+' strNote (ByRef) - возвращается с причиной отказа при невалидных данных.
+
+Private Function ConvertLineToSymbol(ByVal d As Object, _
+                                      ByRef strNote As String) As String
+
+    ' --- БЛОК объявлений ---
+    Dim arrTok()    As String       ' Массив токенов из points
+    Dim lngTokens   As Long, lngPts As Long   ' Кол-во токенов и кол-во точек
+    Dim arrX()      As Double, arrY() As Double   ' Координаты точек в PIV
+    Dim lngI        As Long
+    Dim dblBaseX    As Double, dblBaseY As Double   ' Базовая позиция элемента в PIV
+    Dim dblXmin As Double, dblXmax As Double         ' Границы по X
+    Dim dblYmin As Double, dblYmax As Double         ' Границы по Y
+    Dim dblBLeft As Double, dblBTop As Double        ' Левый верх bounding box
+    Dim dblBW As Double, dblBH As Double             ' Ширина/высота bounding box
+    Dim dblSW As Double, dblMargin As Double         ' Толщина линии и margin
+    Dim strPts As String, strLineCol As String       ' Точки и цвет линии
+    Dim strBboxFlds As String, strArrows As String   ' Части итогового JSON
+    Dim strName As String                            ' Имя символа
+
+    ' --- ШАГ 1: Прочитать строку точек ---
+    strPts = SafeStr(d("points"))
+    If strPts = "" Then
+        strNote = "no points attribute"
+        Exit Function                  ' Возврат "" -> вызывающий код запишет SKIPPED
+    End If
+
+    ' --- ШАГ 2: Разбить на токены и валидировать ---
+    ' "0 0 100 100" -> ["0", "0", "100", "100"]
+    ' "10 20 50 60 80 90" -> 6 токенов (полилиния)
+    arrTok = Split(Trim(strPts), " ")
+    lngTokens = UBound(arrTok) - LBound(arrTok) + 1
+
+    ' Минимум 4 токена (= 2 точки = простая линия)
+    If lngTokens < 4 Then
+        strNote = "only " & lngTokens & " tokens (need >= 4)"
+        Exit Function
+    End If
+    ' Количество токенов должно быть чётным (точки идут парами X,Y)
+    If (lngTokens Mod 2) <> 0 Then
+        strNote = "odd token count (" & lngTokens & ")"
+        Exit Function
+    End If
+
+    ' --- ШАГ 3: Подготовить массивы для координат ---
+    lngPts = lngTokens \ 2                ' Целочисленное деление (\) — кол-во точек
+    ReDim arrX(lngPts - 1)
+    ReDim arrY(lngPts - 1)
+
+    ' --- ШАГ 4: Рассчитать базовую позицию элемента в PIV-координатах ---
+    ' Базовая позиция = (накопленный offset от предков + own left) * масштаб + PIV_LEFT
+    ' Это абсолютные координаты левого верха элемента на холсте PI Vision.
+    dblBaseX = PIV_LEFT + (SafeDbl(d("offset_left")) + _
+                            SafeDbl(d("left"))) * g_dblScaleRatio
+    dblBaseY = PIV_TOP + (SafeDbl(d("offset_top")) + _
+                           SafeDbl(d("top"))) * g_dblScaleRatio
+
+    ' --- ШАГ 5: Перевести КАЖДУЮ точку в PIV-координаты ---
+    ' Точки в HTM заданы относительно левого верха элемента.
+    ' Чтобы получить абсолютную координату в PIV, прибавляем к базе.
+    For lngI = 0 To lngPts - 1
+        ' Чётные токены — X, нечётные — Y
+        arrX(lngI) = dblBaseX + SafeDbl(arrTok(2 * lngI)) * g_dblScaleRatio
+        arrY(lngI) = dblBaseY + SafeDbl(arrTok(2 * lngI + 1)) * g_dblScaleRatio
+    Next lngI
+
+    ' --- ШАГ 6: Найти границы (min/max) среди всех точек ---
+    ' Инициализируем границы первой точкой
+    dblXmin = arrX(0): dblXmax = arrX(0)
+    dblYmin = arrY(0): dblYmax = arrY(0)
+    ' Сравниваем с каждой следующей точкой
+    For lngI = 1 To lngPts - 1
+        If arrX(lngI) < dblXmin Then dblXmin = arrX(lngI)
+        If arrX(lngI) > dblXmax Then dblXmax = arrX(lngI)
+        If arrY(lngI) < dblYmin Then dblYmin = arrY(lngI)
+        If arrY(lngI) > dblYmax Then dblYmax = arrY(lngI)
+    Next lngI
+
+    ' --- ШАГ 7: Рассчитать margin для bounding box ---
+    ' Чем толще линия, тем больше нужен запас по краям, чтобы её толстые
+    ' края не обрезались. Формула: margin = base + (thickness-1) * inc
+    dblSW = SafeDbl(d("linewidth"))
+    If dblSW < 1 Then dblSW = 1               ' Минимум 1
+    dblMargin = LINE_PERP_BASE + (dblSW - 1) * LINE_PERP_INC
+
+    ' --- ШАГ 8: Рассчитать bounding box (левый верх + ширина + высота) ---
+    dblBLeft = dblXmin - dblMargin            ' Сдвиг от минимума на margin
+    dblBTop = dblYmin - dblMargin
+    dblBW = (dblXmax - dblXmin) + 2 * dblMargin    ' Размах + margin с обеих сторон
+    dblBH = (dblYmax - dblYmin) + 2 * dblMargin
+
+    ' Защита от нулевых размеров (вертикальная или горизонтальная линия)
+    If dblBW < LINE_MIN_BOX Then dblBW = LINE_MIN_BOX
+    If dblBH < LINE_MIN_BOX Then dblBH = LINE_MIN_BOX
+
+    ' --- ШАГ 9: Сформировать JSON-фрагмент с координатами bbox ---
+    ' FmtDbl используется ВСЕГДА для double в JSON — гарантирует точку как разделитель
+    strBboxFlds = """Left"":" & FmtDbl(dblBLeft) & _
+                  ",""Top"":" & FmtDbl(dblBTop) & _
+                  ",""Width"":" & FmtDbl(dblBW) & _
+                  ",""Height"":" & FmtDbl(dblBH)
+
+    ' --- ШАГ 10: Нормализовать цвет линии ---
+    ' Любой формат входа (#RRGGBB, rgb(), rgba(), название цвета) -> "rgba(r,g,b,a)"
+    strLineCol = NormalizeColorToRgba(SafeStr(d("linecolor")))
+    If strLineCol = "" Then strLineCol = DEFAULT_LINE_COLOR
+
+    ' --- ШАГ 11: Сформировать JSON стрелок (если есть) ---
+    strArrows = BuildArrowsJson(SafeLng(d("startarrow")), _
+                                SafeLng(d("endarrow")))
+
+    ' Имя нового символа: следующий свободный номер
+    strName = "Symbol" & (g_lngSymIdx + 1)
+
+    ' --- ШАГ 12: Сборка итогового JSON ---
+    ' Различаем два случая: 2 точки (line) и 3+ точек (polyline).
+    ' Они имеют РАЗНЫЙ формат поля Points в PDIX.
+
+    If lngPts = 2 Then
+        ' --- ВАРИАНТ A: LINE (2 точки) ---
+        ' Формат Points в PDIX для line: JSON-массив объектов {X, Y}
+        Dim dblP1X As Double, dblP1Y As Double
+        Dim dblP2X As Double, dblP2Y As Double
+        ' Перевести точки в КООРДИНАТЫ относительно bbox top-left
+        dblP1X = arrX(0) - dblBLeft: dblP1Y = arrY(0) - dblBTop
+        dblP2X = arrX(1) - dblBLeft: dblP2Y = arrY(1) - dblBTop
+
+        ' Сформировать JSON-символ для линии
+        ConvertLineToSymbol = _
+            "{""Name"":""" & strName & """,""SymbolType"":""line""," & _
+            """Configuration"":{" & strBboxFlds & _
+            ",""Stroke"":""" & strLineCol & """" & _
+            ",""StrokeWidth"":" & FmtDbl(dblSW) & _
+            ",""StrokeStyle"":""""" & _
+            ",""Rotation"":0.0" & _
+            ",""Fill"":""" & strLineCol & """" & _
+            ",""Points"":[{""X"":" & FmtDbl(dblP1X) & _
+            ",""Y"":" & FmtDbl(dblP1Y) & "}," & _
+            "{""X"":" & FmtDbl(dblP2X) & _
+            ",""Y"":" & FmtDbl(dblP2Y) & "}]" & _
+            ",""Arrows"":" & strArrows & "}}"
+    Else
+        ' --- ВАРИАНТ B: POLYLINE (3+ точек) ---
+        ' Формат Points в PDIX для polyline: строка "x1,y1 x2,y2 x3,y3"
+        Dim strPtsOut As String
+        strPtsOut = ""
+        ' Сформировать строку точек через пробел
+        For lngI = 0 To lngPts - 1
+            ' Все кроме первой точки — с предшествующим пробелом
+            If lngI > 0 Then strPtsOut = strPtsOut & " "
+            strPtsOut = strPtsOut & _
+                FmtDbl(arrX(lngI) - dblBLeft) & "," & _
+                FmtDbl(arrY(lngI) - dblBTop)
+        Next lngI
+
+        ' Сформировать JSON-символ для полилинии
+        ConvertLineToSymbol = _
+            "{""Name"":""" & strName & """,""SymbolType"":""polyline""," & _
+            """Configuration"":{" & strBboxFlds & _
+            ",""Fill"":""" & TRANSPARENT_FILL & """" & _
+            ",""Stroke"":""" & strLineCol & """" & _
+            ",""StrokeWidth"":" & FmtDbl(dblSW) & _
+            ",""StrokeStyle"":""""" & _
+            ",""Rotation"":0.0" & _
+            ",""Points"":""" & strPtsOut & """" & _
+            ",""Arrows"":" & strArrows & "}}"
+    End If
+End Function
+
+
+' --- КОНВЕРТЕР прямоугольника ---
+' Простой: положение, размер, цвета. Поддерживает поворот.
+Private Function ConvertRectToSymbol(ByVal d As Object) As String
+
+    Dim dblX As Double, dblY As Double           ' Позиция в PIV
+    Dim dblW As Double, dblH As Double           ' Размер в PIV
+    Dim dblSW As Double                          ' Толщина обводки
+    Dim strFill As String, strStr As String, strName As String
+
+    ' --- Позиция = (накопленный offset + own left) * масштаб + PIV_LEFT ---
+    dblX = PIV_LEFT + (SafeDbl(d("offset_left")) + _
+                        SafeDbl(d("left"))) * g_dblScaleRatio
+    dblY = PIV_TOP + (SafeDbl(d("offset_top")) + _
+                       SafeDbl(d("top"))) * g_dblScaleRatio
+    ' --- Размер = HTM-размер * масштаб ---
+    dblW = SafeDbl(d("width")) * g_dblScaleRatio
+    dblH = SafeDbl(d("height")) * g_dblScaleRatio
+
+    ' Защита: невалидный размер -> возврат "" -> вызывающий запишет SKIPPED
+    If dblW <= 0 Or dblH <= 0 Then Exit Function
+
+    ' Толщина обводки
+    dblSW = SafeDbl(d("linewidth"))
+    If dblSW < 1 Then dblSW = 1
+
+    ' --- Заливка и обводка ---
+    strFill = NormalizeColorToRgba(SafeStr(d("fillcolor")))
+    If strFill = "" Then strFill = TRANSPARENT_FILL          ' Прозрачно по умолчанию
+    strStr = NormalizeColorToRgba(SafeStr(d("linecolor")))
+    If strStr = "" Then strStr = DEFAULT_LINE_COLOR          ' Чёрный по умолчанию
+
+    strName = "Symbol" & (g_lngSymIdx + 1)
+
+    ' --- Сборка JSON ---
+    ' Прямоугольник в PDIX = SymbolType: "rectangle"
+    ' Поворот в PDIX задаётся углом в градусах (учитываем накопленный)
+    ConvertRectToSymbol = _
+        "{""Name"":""" & strName & """,""SymbolType"":""rectangle""," & _
+        """Configuration"":{" & _
+        """Left"":" & FmtDbl(dblX) & _
+        ",""Top"":" & FmtDbl(dblY) & _
+        ",""Width"":" & FmtDbl(dblW) & _
+        ",""Height"":" & FmtDbl(dblH) & _
+        ",""Fill"":""" & strFill & """" & _
+        ",""Stroke"":""" & strStr & """" & _
+        ",""StrokeWidth"":" & FmtDbl(dblSW) & _
+        ",""StrokeStyle"":""""" & _
+        ",""Rotation"":" & FmtDbl(SafeDbl(d("rotation"))) & "}}"
+End Function
+
+
+' --- КОНВЕРТЕР овала ---
+' Хитрость: овал = прямоугольник с заменой "rectangle" на "ellipse".
+' Все параметры (позиция, размер, цвета) идентичны прямоугольнику.
+Private Function ConvertOvalToSymbol(ByVal d As Object) As String
+    Dim strRect As String
+    strRect = ConvertRectToSymbol(d)
+    ' Если ConvertRect вернул "" (валидация не прошла) — мы тоже возвращаем ""
+    If strRect = "" Then Exit Function
+    ' Заменить тип "rectangle" на "ellipse" в готовой JSON-строке
+    ConvertOvalToSymbol = Replace(strRect, """rectangle""", """ellipse""")
+End Function
+
+
+' --- КОНВЕРТЕР текстового элемента / индикатора значения ---
+' Отличается от прямоугольника наличием поля Text.
+' ВАЖНО: текст НИКОГДА не поворачивается — Rotation:0.0 даже если родитель повёрнут.
+' Это специальное правило: повёрнутый текст оператору не читать.
+Private Function ConvertTextToSymbol(ByVal d As Object) As String
+
+    Dim dblX As Double, dblY As Double
+    Dim dblW As Double, dblH As Double
+    Dim strFill As String, strStr As String
+    Dim strText As String, strName As String
+
+    ' --- Позиция и размер ---
+    dblX = PIV_LEFT + (SafeDbl(d("offset_left")) + _
+                        SafeDbl(d("left"))) * g_dblScaleRatio
+    dblY = PIV_TOP + (SafeDbl(d("offset_top")) + _
+                       SafeDbl(d("top"))) * g_dblScaleRatio
+    dblW = SafeDbl(d("width")) * g_dblScaleRatio
+    dblH = SafeDbl(d("height")) * g_dblScaleRatio
+
+    ' Запасные значения, если размер не задан в HTM
+    If dblW <= 0 Then dblW = 50         ' Минимальная ширина для надписи
+    If dblH <= 0 Then dblH = 16         ' Минимальная высота строки
+
+    ' --- Текст с экранированием спецсимволов JSON ---
+    strText = EscapeJson(SafeStr(d("text")))
+    ' --- Цвета ---
+    strFill = NormalizeColorToRgba(SafeStr(d("fillcolor")))
+    If strFill = "" Then strFill = TRANSPARENT_FILL
+    strStr = NormalizeColorToRgba(SafeStr(d("linecolor")))
+    If strStr = "" Then strStr = DEFAULT_LINE_COLOR
+
+    strName = "Symbol" & (g_lngSymIdx + 1)
+
+    ' --- JSON для текста.
+    ' Rotation = 0.0 ЖЁСТКО — текст всегда горизонтальный
+    ConvertTextToSymbol = _
+        "{""Name"":""" & strName & """,""SymbolType"":""text""," & _
+        """Configuration"":{" & _
+        """Left"":" & FmtDbl(dblX) & _
+        ",""Top"":" & FmtDbl(dblY) & _
+        ",""Width"":" & FmtDbl(dblW) & _
+        ",""Height"":" & FmtDbl(dblH) & _
+        ",""Fill"":""" & strFill & """" & _
+        ",""Stroke"":""" & strStr & """" & _
+        ",""StrokeWidth"":1.0" & _
+        ",""StrokeStyle"":""""" & _
+        ",""Rotation"":0.0" & _
+        ",""Text"":""" & strText & """}}"
+End Function
+
+
+' --- ФОРМИРОВАНИЕ JSON для стрелок на концах линии ---
+' Honeywell кодирует тип стрелки числом 0-3:
+'   0 — нет стрелки
+'   1, 3 — открытая (треугольная)
+'   2 — закрытая (заполненная)
+' PI Vision использует строки: "none", "open", "filled"
+Private Function BuildArrowsJson(ByVal lngStart As Long, _
+                                  ByVal lngEnd As Long) As String
+
+    Dim strSt As String, strEd As String
+
+    ' Стрелка в начале линии
+    Select Case lngStart
+        Case 0:    strSt = "none"
+        Case 1, 3: strSt = "open"
+        Case 2:    strSt = "filled"
+        Case Else: strSt = "none"     ' Защита от непредвиденных значений
+    End Select
+
+    ' Стрелка в конце линии
+    Select Case lngEnd
+        Case 0:    strEd = "none"
+        Case 1, 3: strEd = "open"
+        Case 2:    strEd = "filled"
+        Case Else: strEd = "none"
+    End Select
+
+    ' Собрать JSON-объект {"Start": "open", "End": "filled"}
+    BuildArrowsJson = "{""Start"":""" & strSt & _
+                      """,""End"":""" & strEd & """}"
+End Function
+
+
+' ============================================================================
+'  SECTION 8 -- PDIX ENVELOPE BUILDER
+' ============================================================================
+' СЕКЦИЯ СБОРКИ итогового PDIX-файла.
+' Здесь все JSON-символы из g_arrSymbols оборачиваются в "конверт" формата PDIX.
+
+' ---------------------------------------------------------------
+' BuildPdix : собрать ПОЛНЫЙ JSON-документ PDIX.
+' Структура:
+'   {
+'     "DatabaseID": "",
+'     "Identities": [...],    -- права доступа (захардкожены reverse engineering)
+'     "Labels": [],
+'     "Display": {
+'       "Symbols": [BG + все символы из g_arrSymbols],
+'       "AttachmentIds": [],
+'       "Name": "<описание экрана>",
+'       ... много метаданных ...
+'     }
+'   }
+
+Private Function BuildPdix(ByVal dictBg As Object, _
+                            ByVal strName As String) As String
+
+    Dim dblHtmW As Double, dblHtmH As Double         ' Размеры исходного HTM
+    Dim dblScW As Double, dblScH As Double           ' Размеры в PIV после масштаба
+    Dim strBgRgba As String                          ' Цвет фона в формате rgba()
+    Dim arrAll() As String                           ' Все символы (BG + полезные)
+    Dim lngOut As Long, lngI As Long, lngValidCnt As Long
+
+    ' --- Прочитать размеры HTM из словаря ---
+    dblHtmW = SafeDbl(dictBg("width"))
+    dblHtmH = SafeDbl(dictBg("height"))
+    ' Размеры canvas в PIV (после масштабирования). Int() даёт целое число.
+    dblScW = Int(dblHtmW * g_dblScaleRatio)
+    dblScH = Int(dblHtmH * g_dblScaleRatio)
+
+    ' --- Нормализовать цвет фона в формат rgba(r,g,b,a) ---
+    strBgRgba = NormalizeColorToRgba(SafeStr(dictBg("background-color")))
+    If strBgRgba = "" Then strBgRgba = NormalizeColorToRgba(DEFAULT_BG_COLOR)
+
+    ' --- Посчитать количество ВАЛИДНЫХ символов в g_arrSymbols ---
+    ' +1 потому что первым всегда идёт BG-rectangle (фон)
+    ' Пустые ячейки массива могут возникнуть из-за пред-аллокации
+    lngValidCnt = 1
+    For lngI = 0 To g_lngSymIdx - 1
+        If g_arrSymbols(lngI) <> "" Then lngValidCnt = lngValidCnt + 1
+    Next lngI
+
+    ' --- Создать массив всех символов нужного размера ---
+    ReDim arrAll(lngValidCnt - 1)
+
+    ' Первая позиция — фоновый прямоугольник
+    arrAll(0) = BuildBackgroundSymbol(dblScW, dblScH, strBgRgba)
+
+    ' --- Скопировать валидные JSON-символы в arrAll, начиная с позиции 1 ---
+    lngOut = 1
+    For lngI = 0 To g_lngSymIdx - 1
+        If g_arrSymbols(lngI) <> "" Then
+            arrAll(lngOut) = g_arrSymbols(lngI)
+            lngOut = lngOut + 1
+        End If
+    Next lngI
+
+    Dim strSymJoin As String         ' Все символы через запятую
+    Dim strJson    As String         ' Итоговый текст PDIX
+    Dim strDispName As String        ' Имя экрана для поля Name
+
+    ' --- Соединить все символы через запятую (массив строк -> одна строка) ---
+    ' Join — это VBA-эквивалент Python's ",".join(list)
+    strSymJoin = Join(arrAll, ",")
+
+    ' --- Resolve display name from Screens sheet (EN > SK > basename) ---
+    ' Найти описание экрана по его id (basename файла)
+    strDispName = LookupScreenDescription(strName)
+
+    ' --- Part A : header + identities + display intro ---
+    ' Первая часть JSON: id БД, права доступа, начало секции Display
+    ' Identities захардкожены — это шаблон reverse engineering'а
+    strJson = "{""DatabaseID"":""""," & _
+              """Identities"":[" & _
+              "{""Identifier"":"""",""Name"":""PIV_PIA_Editors"",""Permission"":1}," & _
+              "{""Identifier"":"""",""Name"":""World"",""Permission"":0}]," & _
+              """Labels"":[]," & _
+              """Display"":{" & _
+              """Symbols"":[" & strSymJoin & "],"
+
+    ' --- Part B : display metadata ---
+    ' Метаданные дисплея: вложения, временной интервал, имя
+    ' StartTime="*-8h", EndTime="*" — стандартное окно "последние 8 часов"
+    strJson = strJson & _
+              """AttachmentIds"":[]," & _
+              """RequestId"":null," & _
+              """StartTime"":""*-8h""," & _
+              """EndTime"":""*""," & _
+              """LegacyDisplay"":null," & _
+              """EventFramePath"":null," & _
+              """Id"":null," & _
+              """Name"":""" & EscapeJson(strDispName) & """," & _
+              """Path"":null," & _
+              """Owner"":""""," & _
+              """ReadOnly"":false," & _
+              """Revision"":0,"
+
+    ' --- Part C : display props + tail ---
+    ' Свойства дисплея (цвет фона, расчёты) и закрытие JSON
+    ' ParentId = 4411 — magic number из reverse engineering'а PDIX-файла
+    strJson = strJson & _
+              """DisplayProperties"":{" & _
+              """BackgroundColor"":""" & strBgRgba & """," & _
+              """Calculations"":[]}," & _
+              """Symbols"":null," & _
+              """COG"":null," & _
+              """StorageTypeId"":0," & _
+              """ParentId"":" & PIV_PARENT_ID & "," & _
+              """Attachments"":[]}}"
+
+    BuildPdix = strJson
+End Function
+
+
+' --- ПОСТРОЕНИЕ фонового прямоугольника (Symbol0) ---
+' Это первый символ в массиве — он создаёт цветной фон холста.
+' Имя "Symbol0" — зарезервировано для фона, остальные начинаются с Symbol1.
+Private Function BuildBackgroundSymbol(ByVal dblW As Double, _
+                                        ByVal dblH As Double, _
+                                        ByVal strBg As String) As String
+
+    BuildBackgroundSymbol = _
+        "{""Name"":""Symbol0"",""SymbolType"":""rectangle""," & _
+        """Configuration"":{" & _
+        """Left"":" & FmtDbl(PIV_LEFT) & _
+        ",""Top"":" & FmtDbl(PIV_TOP) & _
+        ",""Width"":" & FmtDbl(dblW) & _
+        ",""Height"":" & FmtDbl(dblH) & _
+        ",""Fill"":""" & strBg & """" & _
+        ",""Stroke"":""rgba(0,0,0,1)""" & _
+        ",""StrokeWidth"":1.0" & _
+        ",""StrokeStyle"":""""" & _
+        ",""Rotation"":0.0}}"
+End Function
+
+
+' ============================================================================
+'  SECTION 9 -- TRACKING (TreeView, Mapping, Errors, Summary sheets)
+' ============================================================================
+' СЕКЦИЯ ОТСЛЕЖИВАНИЯ — запись данных миграции в листы отчёта.
+
+' ---------------------------------------------------------------
+'  LogTreeNode : append a row to the in-memory TreeView buffer.
+'  Order MUST match the headers in modInit_V4.WriteTreeViewHeaders.
+' ---------------------------------------------------------------
+' ЗАПИСЬ строки в буфер TreeView. Каждый узел DOM (и листы, и контейнеры)
+' получает одну строку. Это "дамп" всего дерева — полезен для отладки
+' и для понимания "что вообще было в HTM".
+'
+' ПОРЯДОК столбцов (0..16) ДОЛЖЕН точно соответствовать заголовкам
+' в modInit_V4.WriteTreeViewHeaders! Иначе значения попадут не в те колонки.
+
+Private Sub LogTreeNode(ByVal dictMerged As Object, _
+                         ByVal strTagName As String, _
+                         ByVal lngDepth As Long, _
+                         ByVal strRole As String)
+
+    ' Гарантировать достаточную ёмкость буфера
+    EnsureTreeCapacity
+
+    ' --- Запись 17 значений в текущую строку буфера ---
+    g_arrTreeRows(g_lngTreeIdx, 0) = lngDepth                            ' Depth — уровень в дереве
+    g_arrTreeRows(g_lngTreeIdx, 1) = SafeStr(dictMerged("id"))           ' ID
+    g_arrTreeRows(g_lngTreeIdx, 2) = strTagName                          ' TagName (DIV/BODY/...)
+    g_arrTreeRows(g_lngTreeIdx, 3) = SafeStr(dictMerged("type"))         ' Type (line/rect/...)
+    g_arrTreeRows(g_lngTreeIdx, 4) = strRole                             ' Role (LEAF/CONTAINER)
+    g_arrTreeRows(g_lngTreeIdx, 5) = SafeDbl(dictMerged("offset_left"))  ' OffLeft (накопленный)
+    g_arrTreeRows(g_lngTreeIdx, 6) = SafeDbl(dictMerged("offset_top"))   ' OffTop (накопленный)
+    g_arrTreeRows(g_lngTreeIdx, 7) = SafeDbl(dictMerged("left"))         ' Left (own)
+    g_arrTreeRows(g_lngTreeIdx, 8) = SafeDbl(dictMerged("top"))          ' Top (own)
+    g_arrTreeRows(g_lngTreeIdx, 9) = SafeDbl(dictMerged("width"))        ' Width
+    g_arrTreeRows(g_lngTreeIdx, 10) = SafeDbl(dictMerged("height"))      ' Height
+    g_arrTreeRows(g_lngTreeIdx, 11) = SafeDbl(dictMerged("rotation"))    ' Rotation (накопленный)
+    g_arrTreeRows(g_lngTreeIdx, 12) = SafeStr(dictMerged("linecolor"))   ' LineColor
+    g_arrTreeRows(g_lngTreeIdx, 13) = SafeStr(dictMerged("fillcolor"))   ' FillColor
+    g_arrTreeRows(g_lngTreeIdx, 14) = SafeDbl(dictMerged("linewidth"))   ' LineWidth
+    g_arrTreeRows(g_lngTreeIdx, 15) = ""    ' Status (filled later via map)
+    ' Status пока пустой — будет дописан в LogMapping (см. внизу той функции)
+    g_arrTreeRows(g_lngTreeIdx, 16) = ""    ' Notes (тоже из LogMapping)
+
+    ' Сдвинуть указатель на следующую строку
+    g_lngTreeIdx = g_lngTreeIdx + 1
+End Sub
+
+
+' ---------------------------------------------------------------
+'  LogMapping : append a row to Mapping buffer (and Errors buffer
+'  if the status warrants attention).
+' ---------------------------------------------------------------
+' ЗАПИСЬ строки в буфер Mapping (главный отчёт).
+' Также ДУБЛИРУЕТ строку в Errors-буфер, если статус ошибочный/проблемный.
+' И обновляет последнюю строку TreeView, дописывая туда Status и Notes.
+
+Private Sub LogMapping(ByVal dictMerged As Object, _
+                        ByVal strTagName As String, _
+                        ByVal strRole As String, _
+                        ByVal strStatus As String, _
+                        ByVal strSymName As String, _
+                        ByVal strNote As String)
+
+    EnsureMapCapacity
+
+    ' --- Обработать привязку к DCS-тегу ---
+    Dim strTag As String
+    strTag = SafeStr(dictMerged("dcs_tag"))
+    ' Если есть тег и есть PI prefix — добавить префикс (но только один раз)
+    If strTag <> "" And g_strPIPrefix <> "" Then
+        ' Prepend PI prefix only if tag isn't already qualified
+        ' Защита от двойного префикса: если в теге уже есть "\\" — не добавлять
+        If InStr(strTag, "\\") = 0 Then strTag = g_strPIPrefix & strTag
+    End If
+
+    ' --- Запись 9 значений строки Mapping ---
+    g_arrMapRows(g_lngMapIdx, 0) = SafeStr(dictMerged("id"))         ' HTM_ID
+    g_arrMapRows(g_lngMapIdx, 1) = SafeStr(dictMerged("type"))       ' Type
+    g_arrMapRows(g_lngMapIdx, 2) = strRole                           ' Role
+    g_arrMapRows(g_lngMapIdx, 3) = strStatus                         ' Status
+    g_arrMapRows(g_lngMapIdx, 4) = strSymName                        ' PDIX_Symbol (имя в PDIX)
+    g_arrMapRows(g_lngMapIdx, 5) = strTag                            ' DCS_Tag (полный с префиксом)
+    ' Source_L = сумма offset_left + left (абсолютная позиция в HTM координатах)
+    g_arrMapRows(g_lngMapIdx, 6) = SafeDbl(dictMerged("offset_left")) + _
+                                    SafeDbl(dictMerged("left"))
+    g_arrMapRows(g_lngMapIdx, 7) = SafeDbl(dictMerged("offset_top")) + _
+                                    SafeDbl(dictMerged("top"))
+    g_arrMapRows(g_lngMapIdx, 8) = strNote                           ' Notes (причина при ошибке)
+    g_lngMapIdx = g_lngMapIdx + 1
+
+    ' --- Mirror ERROR / UNSUPPORTED / SKIPPED rows to the Errors sheet ---
+    ' Дублирование проблемных строк в отдельный лист Errors для удобства аудита
+    If strStatus = STATUS_ERROR Or strStatus = STATUS_UNSUPPORTED _
+       Or strStatus = STATUS_SKIPPED Then
+        EnsureErrCapacity
+        g_arrErrRows(g_lngErrIdx, 0) = SafeStr(dictMerged("id"))
+        g_arrErrRows(g_lngErrIdx, 1) = SafeStr(dictMerged("type"))
+        g_arrErrRows(g_lngErrIdx, 2) = strRole
+        g_arrErrRows(g_lngErrIdx, 3) = strStatus
+        g_arrErrRows(g_lngErrIdx, 4) = strSymName
+        g_arrErrRows(g_lngErrIdx, 5) = strTag
+        g_arrErrRows(g_lngErrIdx, 6) = SafeDbl(dictMerged("offset_left")) + _
+                                        SafeDbl(dictMerged("left"))
+        g_arrErrRows(g_lngErrIdx, 7) = SafeDbl(dictMerged("offset_top")) + _
+                                        SafeDbl(dictMerged("top"))
+        g_arrErrRows(g_lngErrIdx, 8) = strNote
+        g_lngErrIdx = g_lngErrIdx + 1
+    End If
+
+    ' --- Stamp the most recent TreeView row with this status (best-effort)
+    '     so the TreeView sheet shows MIGRATED/UNSUPPORTED inline. ---
+    ' Дополнить последнюю строку TreeView нашими статусом и заметкой.
+    ' Это работает потому, что LogMapping вызывается СРАЗУ после LogTreeNode
+    ' (см. TraverseNode/ConvertLeaf). Последняя строка TreeView = текущий узел.
+    If g_lngTreeIdx > 0 Then
+        g_arrTreeRows(g_lngTreeIdx - 1, 15) = strStatus
+        If strNote <> "" Then
+            g_arrTreeRows(g_lngTreeIdx - 1, 16) = strNote
+        End If
+    End If
+End Sub
+
+
+' ---------------------------------------------------------------
+'  EnsureTreeCapacity : safe copy-grow for 2D buffer.
+'  VBA limitation: ReDim Preserve cannot resize a non-LAST dimension
+'  of a multi-dim array (raises Error 9).  Workaround: allocate a new
+'  larger array and copy contents row-by-row.
+' ---------------------------------------------------------------
+' ОБХОД ОГРАНИЧЕНИЯ VBA: ReDim Preserve не может изменить РАЗМЕР ПЕРВОГО
+' измерения двумерного массива (только последнего). Решение:
+'   1. Создать новый, бОльший массив
+'   2. Скопировать содержимое старого построчно
+'   3. Подменить ссылку
+Private Sub EnsureTreeCapacity()
+
+    Dim arrNew()  As Variant
+    Dim lngOldUB  As Long, lngNewUB As Long
+    Dim lngI      As Long, lngJ As Long
+
+    ' --- Проверка: нужно ли расширение? ---
+    lngOldUB = UBound(g_arrTreeRows, 1)
+    ' Если до конца буфера ещё больше 1 строки — расширение не нужно
+    If g_lngTreeIdx < lngOldUB - 1 Then Exit Sub
+
+    ' --- Создать новый массив удвоенного размера ---
+    lngNewUB = lngOldUB * 2 + 1
+    ReDim arrNew(lngNewUB, TV_COLS - 1)
+
+    ' --- Скопировать содержимое старого построчно ---
+    For lngI = 0 To g_lngTreeIdx - 1
+        For lngJ = 0 To TV_COLS - 1
+            arrNew(lngI, lngJ) = g_arrTreeRows(lngI, lngJ)
+        Next lngJ
+    Next lngI
+
+    ' --- Подменить ссылку: теперь g_arrTreeRows — новый массив ---
+    ' VBA автоматически освободит старый
+    g_arrTreeRows = arrNew
+End Sub
+
+
+' --- АНАЛОГ для буфера Mapping (идентичная логика) ---
+Private Sub EnsureMapCapacity()
+
+    Dim arrNew()  As Variant
+    Dim lngOldUB  As Long, lngNewUB As Long
+    Dim lngI      As Long, lngJ As Long
+
+    lngOldUB = UBound(g_arrMapRows, 1)
+    If g_lngMapIdx < lngOldUB - 1 Then Exit Sub
+
+    lngNewUB = lngOldUB * 2 + 1
+    ReDim arrNew(lngNewUB, MAP_COLS - 1)
+
+    For lngI = 0 To g_lngMapIdx - 1
+        For lngJ = 0 To MAP_COLS - 1
+            arrNew(lngI, lngJ) = g_arrMapRows(lngI, lngJ)
+        Next lngJ
+    Next lngI
+
+    g_arrMapRows = arrNew
+End Sub
+
+
+' --- АНАЛОГ для буфера Errors (идентичная логика) ---
+Private Sub EnsureErrCapacity()
+
+    Dim arrNew()  As Variant
+    Dim lngOldUB  As Long, lngNewUB As Long
+    Dim lngI      As Long, lngJ As Long
+
+    lngOldUB = UBound(g_arrErrRows, 1)
+    If g_lngErrIdx < lngOldUB - 1 Then Exit Sub
+
+    lngNewUB = lngOldUB * 2 + 1
+    ReDim arrNew(lngNewUB, MAP_COLS - 1)
+
+    For lngI = 0 To g_lngErrIdx - 1
+        For lngJ = 0 To MAP_COLS - 1
+            arrNew(lngI, lngJ) = g_arrErrRows(lngI, lngJ)
+        Next lngJ
+    Next lngI
+
+    g_arrErrRows = arrNew
+End Sub
+
+
+' ---------------------------------------------------------------
+'  FlushTreeViewSheet : single bulk write of the buffer to the sheet.
+' ---------------------------------------------------------------
+' ПАКЕТНАЯ ВЫГРУЗКА буфера TreeView в лист Excel.
+' КЛЮЧЕВАЯ оптимизация: одно присваивание .Range.Value = arr
+' вместо тысяч отдельных Cells(i, j).Value = ...
+' Скорость отличается на ~2 порядка.
+
+Private Sub FlushTreeViewSheet()
+
+    Dim arrSlice() As Variant       ' "Срез" буфера нужного размера
+    Dim lngI As Long, lngJ As Long
+
+    ' Пустой буфер — выходим (нечего писать)
+    If g_lngTreeIdx = 0 Then Exit Sub
+
+    ' --- Создать срез нужного размера ---
+    ' Excel требует индексацию с 1, наши буферы — с 0. Поэтому "+1" везде.
+    ReDim arrSlice(1 To g_lngTreeIdx, 1 To TV_COLS)
+    ' Скопировать данные из буфера в срез
+    For lngI = 0 To g_lngTreeIdx - 1
+        For lngJ = 0 To TV_COLS - 1
+            arrSlice(lngI + 1, lngJ + 1) = g_arrTreeRows(lngI, lngJ)
+        Next lngJ
+    Next lngI
+
+    ' --- ОДНО присваивание -- сотни/тысячи ячеек одним махом ---
+    g_shTreeView.Range("A2").Resize(g_lngTreeIdx, TV_COLS).Value = arrSlice
+
+    ' --- Раскрасить строки по статусу и сделать AutoFit колонок ---
+    ApplyTreeViewFormatting
+End Sub
+
+
+' --- АНАЛОГ для листа Mapping ---
+Private Sub FlushMappingSheet()
+
+    Dim arrSlice() As Variant
+    Dim lngI As Long, lngJ As Long
+
+    If g_lngMapIdx = 0 Then Exit Sub
+
+    ReDim arrSlice(1 To g_lngMapIdx, 1 To MAP_COLS)
+    For lngI = 0 To g_lngMapIdx - 1
+        For lngJ = 0 To MAP_COLS - 1
+            arrSlice(lngI + 1, lngJ + 1) = g_arrMapRows(lngI, lngJ)
+        Next lngJ
+    Next lngI
+
+    g_shMapping.Range("A2").Resize(g_lngMapIdx, MAP_COLS).Value = arrSlice
+
+    ApplyMappingFormatting g_shMapping, g_lngMapIdx
+End Sub
+
+
+' --- АНАЛОГ для листа Errors (содержит только проблемные строки) ---
+Private Sub FlushErrorsSheet()
+
+    Dim arrSlice() As Variant
+    Dim lngI As Long, lngJ As Long
+
+    If g_lngErrIdx = 0 Then Exit Sub
+
+    ReDim arrSlice(1 To g_lngErrIdx, 1 To MAP_COLS)
+    For lngI = 0 To g_lngErrIdx - 1
+        For lngJ = 0 To MAP_COLS - 1
+            arrSlice(lngI + 1, lngJ + 1) = g_arrErrRows(lngI, lngJ)
+        Next lngJ
+    Next lngI
+
+    g_shErrors.Range("A2").Resize(g_lngErrIdx, MAP_COLS).Value = arrSlice
+
+    ApplyMappingFormatting g_shErrors, g_lngErrIdx
+End Sub
+
+
+' ---------------------------------------------------------------
+'  WriteSummarySheet : aggregate counters as Metric / Value pairs.
+' ---------------------------------------------------------------
+' ЗАПИСЬ ИТОГОВОЙ СВОДКИ в лист Summary.
+' Структура: пары "Metric | Value" в строках 3 и далее.
+' Заголовок (строки 1-2) уже создан в modInit_V4.WriteSummaryHeaders.
+
+Private Sub WriteSummarySheet()
+
+    Dim lngRow As Long       ' Текущая строка для записи
+    Dim dblPct As Double     ' Процент успеха
+    Dim arr() As Variant
+
+    ' --- БЛОК 1: Пути к файлам и время выполнения ---
+    lngRow = 3
+    g_shSummary.Cells(lngRow, 1).Value = "Source HTM"
+    g_shSummary.Cells(lngRow, 2).Value = g_strSourceHtm
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Output folder"
+    g_shSummary.Cells(lngRow, 2).Value = g_strOutputDir
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "PDIX file"
+    g_shSummary.Cells(lngRow, 2).Value = g_strPdixPath
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Report file"
+    g_shSummary.Cells(lngRow, 2).Value = g_strReportPath
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Time elapsed (s)"
+    g_shSummary.Cells(lngRow, 2).Value = Format(Timer - g_dblTimeStart, "0.00")
+    ' Пропуск через две строки — визуальный разделитель блоков
+    lngRow = lngRow + 2
+
+    ' --- Configuration block (read from Experion.xlsx) ---
+    ' Заголовок блока с цветным фоном (голубой)
+    g_shSummary.Cells(lngRow, 1).Value = "Configuration"
+    g_shSummary.Cells(lngRow, 1).Font.Bold = True
+    g_shSummary.Cells(lngRow, 1).Interior.Color = RGB(220, 230, 245)
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Config source"
+    g_shSummary.Cells(lngRow, 2).Value = g_strConfigSource
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Font size conv"
+    g_shSummary.Cells(lngRow, 2).Value = g_dblFontSizeConv
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "PI prefix"
+    g_shSummary.Cells(lngRow, 2).Value = g_strPIPrefix
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Unit prefix SK"
+    g_shSummary.Cells(lngRow, 2).Value = g_strUnitPrefixSK
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Unit prefix EN"
+    g_shSummary.Cells(lngRow, 2).Value = g_strUnitPrefixEN
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Default line color"
+    g_shSummary.Cells(lngRow, 2).Value = g_strDefaultLineColor
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Styles loaded"
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStylesLoaded
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "HDX properties loaded"
+    g_shSummary.Cells(lngRow, 2).Value = g_lngHdxLoaded
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Screens dictionary"
+    g_shSummary.Cells(lngRow, 2).Value = g_lngScreensLoaded
+    lngRow = lngRow + 2
+
+    ' --- БЛОК 2: Статистика обхода узлов ---
+    g_shSummary.Cells(lngRow, 1).Value = "Total nodes traversed"
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStatNodes
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Containers"
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStatContainers
+    lngRow = lngRow + 1
+    g_shSummary.Cells(lngRow, 1).Value = "Leaves"
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStatLeaves
+    lngRow = lngRow + 2
+
+    ' --- БЛОК 3: Статусы листьев. Каждый с цветным фоном по статусу ---
+    g_shSummary.Cells(lngRow, 1).Value = STATUS_MIGRATED
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStatMigrated
+    g_shSummary.Cells(lngRow, 1).Interior.Color = RGB(220, 245, 220)    ' Зелёный
+    lngRow = lngRow + 1
+
+    g_shSummary.Cells(lngRow, 1).Value = STATUS_UNSUPPORTED
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStatUnsupported
+    g_shSummary.Cells(lngRow, 1).Interior.Color = RGB(255, 240, 200)    ' Жёлтый
+    lngRow = lngRow + 1
+
+    g_shSummary.Cells(lngRow, 1).Value = STATUS_SKIPPED
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStatSkipped
+    g_shSummary.Cells(lngRow, 1).Interior.Color = RGB(255, 235, 200)    ' Оранжевый
+    lngRow = lngRow + 1
+
+    g_shSummary.Cells(lngRow, 1).Value = STATUS_ERROR
+    g_shSummary.Cells(lngRow, 2).Value = g_lngStatErrors
+    g_shSummary.Cells(lngRow, 1).Interior.Color = RGB(255, 215, 215)    ' Розовый
+    lngRow = lngRow + 2
+
+    ' --- БЛОК 4: Итоговый процент успеха (выделен жирным) ---
+    If g_lngStatLeaves > 0 Then
+        dblPct = g_lngStatMigrated * 100# / g_lngStatLeaves
+    End If
+    g_shSummary.Cells(lngRow, 1).Value = "Migration rate (%)"
+    g_shSummary.Cells(lngRow, 2).Value = Format(dblPct, "0.0")
+    With g_shSummary.Cells(lngRow, 1).Resize(1, 2)
+        .Font.Bold = True
+        .Interior.Color = RGB(220, 230, 245)
+    End With
+
+    ' Note: do NOT AutoFit columns -- col B already set to 60 wide in
+    ' WriteSummaryHeaders so long file paths stay readable.
+    ' (AutoFit для колонки B обрезал бы длинные пути -- оставляем 60)
+End Sub
+
+
+' ---------------------------------------------------------------
+'  ApplyTreeViewFormatting : color rows by Status, autofit columns.
+' ---------------------------------------------------------------
+' РАСКРАСКА строк TreeView по статусу + AutoFit колонок.
+' Каждый статус — свой цвет фона (см. ColorRowByStatus ниже).
+
+Private Sub ApplyTreeViewFormatting()
+
+    Dim lngI As Long
+    Dim strStat As String       ' Статус текущей строки
+    Dim rngRow As Range          ' Ссылка на строку Excel
+
+    ' --- Цикл по всем строкам в буфере ---
+    For lngI = 0 To g_lngTreeIdx - 1
+        ' Прочитать статус из колонки 15 (индекс 15 = столбец 16 = "Status")
+        strStat = CStr(g_arrTreeRows(lngI, 15))
+        If strStat <> "" Then
+            ' Получить ссылку на эту строку в Excel:
+            ' lngI + 2 = строка Excel (lngI=0 -> строка 2, потому что строка 1 — заголовок)
+            Set rngRow = g_shTreeView.Range("A" & (lngI + 2)).Resize(1, TV_COLS)
+            ColorRowByStatus rngRow, strStat
+        End If
+    Next lngI
+
+    ' AutoFit колонок A до Q (17 колонок) — подгонка ширины под содержимое
+    g_shTreeView.Columns("A:Q").AutoFit
+End Sub
+
+
+' --- АНАЛОГ для Mapping/Errors ---
+' Принимает sh и количество строк параметрами (один код для двух листов)
+Private Sub ApplyMappingFormatting(ByVal sh As Worksheet, _
+                                    ByVal lngRows As Long)
+
+    Dim lngI As Long
+    Dim strStat As String
+    Dim rngRow As Range
+
+    For lngI = 1 To lngRows
+        ' В Mapping статус — в колонке 4 (D)
+        strStat = CStr(sh.Cells(lngI + 1, 4).Value)
+        Set rngRow = sh.Range("A" & (lngI + 1)).Resize(1, MAP_COLS)
+        ColorRowByStatus rngRow, strStat
+    Next lngI
+
+    ' AutoFit для 9 колонок A:I
+    sh.Columns("A:I").AutoFit
+End Sub
+
+
+' ---------------------------------------------------------------
+'  ColorRowByStatus : single-cell -> row color helper.
+' ---------------------------------------------------------------
+' ПРИСВОЕНИЕ цвета строке в зависимости от статуса.
+' Используется как для TreeView, так и для Mapping/Errors.
+Private Sub ColorRowByStatus(ByVal rngRow As Range, _
+                              ByVal strStat As String)
+
+    Select Case strStat
+        Case STATUS_MIGRATED:    rngRow.Interior.Color = RGB(232, 248, 232)   ' Светло-зелёный
+        Case STATUS_CONTAINER:   rngRow.Interior.Color = RGB(240, 240, 248)   ' Светло-сиреневый
+        Case STATUS_UNSUPPORTED: rngRow.Interior.Color = RGB(255, 245, 220)   ' Светло-жёлтый
+        Case STATUS_SKIPPED:     rngRow.Interior.Color = RGB(255, 235, 200)   ' Светло-оранжевый
+        Case STATUS_ERROR:       rngRow.Interior.Color = RGB(255, 220, 220)   ' Светло-красный
+    End Select
+End Sub
+
+
+' ============================================================================
+'  SECTION 10 -- HELPER FUNCTIONS
+' ============================================================================
+' СЕКЦИЯ ВСПОМОГАТЕЛЬНЫХ ФУНКЦИЙ — низкоуровневые утилиты,
+' используемые повсеместно: форматирование, безопасные конвертеры,
+' парсеры свойств CSS/HDX, нормализация цветов, экранирование JSON.
+
+' ---------------------------------------------------------------
+'  FmtDbl : double -> string with PERIOD as decimal (locale fix).
+' ---------------------------------------------------------------
+' КРИТИЧЕСКИ ВАЖНАЯ функция!
+'
+' ПРОБЛЕМА: в словацкой/чешской/русской локали Windows VBA при выводе Double
+' использует ЗАПЯТУЮ как десятичный разделитель: "12,34" вместо "12.34".
+' JSON стандарт требует ТОЧКУ. Если этого не учесть, итоговый PDIX будет
+' битым и PI Vision откажется его открывать.
+'
+' РЕШЕНИЕ: явная замена запятой на точку через Replace.
+' Эта функция используется ВЕЗДЕ, где Double превращается в строку для JSON.
+Private Function FmtDbl(ByVal dbl As Double) As String
+    ' Format с маской "0.00" — два знака после разделителя.
+    ' В SK-локали получим "12,34", Replace заменит на "12.34"
+    FmtDbl = Replace(Format(dbl, "0.00"), ",", ".")
+End Function
+
+
+' ---------------------------------------------------------------
+'  SafeStr / SafeDbl / SafeLng : null-safe converters.
+' ---------------------------------------------------------------
+' БЕЗОПАСНЫЕ КОНВЕРТЕРЫ.
+' Если в словаре значение Null/Empty (например, не задано), стандартные
+' функции VBA CStr/CDbl/CLng упадут с runtime error.
+' Эти обёртки возвращают значения по умолчанию ("", 0, 0) вместо падения.
+
+' --- Безопасное преобразование в строку ---
+Private Function SafeStr(ByVal varV As Variant) As String
+    ' IsNull — это специальное Null из БД, IsEmpty — VBA Empty
+    If IsNull(varV) Or IsEmpty(varV) Then
+        SafeStr = ""
+    Else
+        SafeStr = CStr(varV)
+    End If
+End Function
+
+' --- Безопасное преобразование в Double с учётом локали ---
+' Принимает как "12.34", так и "12,34" — корректно вернёт 12.34
+Private Function SafeDbl(ByVal varV As Variant) As Double
+    Dim strV As String
+    If IsNumeric(varV) Then
+        ' Уже число — преобразуем напрямую, но всё равно через Replace
+        ' на случай, если внутри строки была запятая
+        SafeDbl = CDbl(Replace(CStr(varV), ",", "."))
+    Else
+        ' Не число — пробуем заменить запятую и проверить снова
+        strV = Replace(CStr(varV), ",", ".")
+        If IsNumeric(strV) Then SafeDbl = CDbl(strV)
+        ' Если и после замены не число — функция возвращает 0 (значение по умолчанию)
+    End If
+End Function
+
+' --- Безопасное преобразование в Long (целое) ---
+Private Function SafeLng(ByVal varV As Variant) As Long
+    If IsNumeric(varV) Then SafeLng = CLng(varV)
+    ' Если не число — функция возвращает 0
+End Function
+
+
+' ---------------------------------------------------------------
+'  ParseStylePx : pull "<prop>:<number>px" from inline style string.
+' ---------------------------------------------------------------
+' ПАРСЕР числовых CSS-свойств в формате "name:value" или "name:valuepx".
+' Пример: ParseStylePx("left:120px; top:50px; width:300px", "left") -> 120
+'
+' Алгоритм: вручную, без regex (regex в VBA через VBScript.RegExp — медленно).
+'   1. Найти позицию "<prop>:" в строке
+'   2. Пропустить пробелы после двоеточия
+'   3. Накапливать цифры, точки и минусы пока не встретим что-то другое
+'   4. Преобразовать полученную строку в Double
+
+Private Function ParseStylePx(ByVal strStyle As String, _
+                               ByVal strProp As String) As Double
+
+    Dim lngStart As Long, lngEnd As Long
+    Dim strCh    As String, strVal As String
+
+    ' --- Найти "name:" в строке ---
+    lngStart = InStr(1, strStyle, strProp & ":", vbTextCompare)
+    If lngStart = 0 Then Exit Function          ' Не нашли — возврат 0
+
+    ' --- Сдвинуть позицию после двоеточия ---
+    ' Len(strProp) = длина имени, +1 = на ":"
+    lngStart = lngStart + Len(strProp) + 1
+
+    ' --- Пропустить ведущие пробелы и табы ---
+    Do While lngStart <= Len(strStyle)
+        strCh = Mid(strStyle, lngStart, 1)
+        If strCh <> " " And strCh <> vbTab Then Exit Do
+        lngStart = lngStart + 1
+    Loop
+
+    ' --- Накапливать цифры/точку/минус пока встречаем их ---
+    ' "px", ";", " " — это конец числа
+    lngEnd = lngStart
+    Do While lngEnd <= Len(strStyle)
+        strCh = Mid(strStyle, lngEnd, 1)
+        If (strCh >= "0" And strCh <= "9") Or _
+           strCh = "." Or strCh = "-" Then
+            lngEnd = lngEnd + 1                 ' Сдвиг — символ принимаем
+        Else
+            Exit Do                             ' Конец числа
+        End If
+    Loop
+
+    ' --- Извлечь число и преобразовать ---
+    strVal = Trim(Mid(strStyle, lngStart, lngEnd - lngStart))
+    ' Защита от запятой как разделителя (SK-локаль)
+    strVal = Replace(strVal, ",", ".")
+    If IsNumeric(strVal) Then ParseStylePx = CDbl(strVal)
+End Function
+
+
+' --- ПАРСЕР цветовых CSS-свойств ---
+' Извлекает значение свойства как СТРОКУ (без преобразования числа).
+' Пример: ParseStyleColor("background-color: rgb(192, 192, 192);", "background-color")
+'          -> "rgb(192, 192, 192)"
+Private Function ParseStyleColor(ByVal strStyle As String, _
+                                  ByVal strProp As String) As String
+
+    Dim lngS As Long, lngE As Long, strV As String
+
+    ' Найти "name:"
+    lngS = InStr(1, strStyle, strProp & ":", vbTextCompare)
+    If lngS = 0 Then Exit Function
+
+    ' Сдвиг после двоеточия
+    lngS = lngS + Len(strProp) + 1
+    ' Конец — следующая ";"
+    lngE = InStr(lngS, strStyle, ";")
+    ' Если ";" нет — значит, это последнее свойство, идём до конца строки
+    If lngE = 0 Then lngE = Len(strStyle) + 1
+
+    ' Извлечь и вернуть, удалив окружающие пробелы
+    strV = Trim(Mid(strStyle, lngS, lngE - lngS))
+    ParseStyleColor = strV
+End Function
+
+
+' --- ПАРСЕР HDX-свойств (строковое значение) ---
+' Структура hdxproperties похожа на CSS: "name1:value1;name2:value2".
+' Эта функция — аналог ParseStyleColor для атрибута hdxproperties.
+Private Function ParseHdxStr(ByVal strHdx As String, _
+                              ByVal strName As String) As String
+
+    Dim lngS As Long, lngE As Long
+    ' Защита от пустой строки
+    If strHdx = "" Then Exit Function
+
+    ' Поиск "name:" регистронезависимо
+    lngS = InStr(1, strHdx, strName & ":", vbTextCompare)
+    If lngS = 0 Then Exit Function
+
+    ' Сдвиг после двоеточия
+    lngS = lngS + Len(strName) + 1
+    ' Конец — следующая ";"
+    lngE = InStr(lngS, strHdx, ";")
+    If lngE = 0 Then lngE = Len(strHdx) + 1
+
+    ParseHdxStr = Trim(Mid(strHdx, lngS, lngE - lngS))
+End Function
+
+
+' --- ПАРСЕР HDX-свойств (числовое значение) ---
+' Обёртка над ParseHdxStr с преобразованием в Double и SK-локалью.
+Private Function ParseHdxNum(ByVal strHdx As String, _
+                              ByVal strName As String) As Double
+    Dim strRaw As String
+    ' Прочитать как строку, заменить запятую на точку
+    strRaw = Replace(ParseHdxStr(strHdx, strName), ",", ".")
+    If IsNumeric(strRaw) Then ParseHdxNum = CDbl(strRaw)
+End Function
+
+
+' ---------------------------------------------------------------
+' ParseHdxTag : извлечь привязку к DCS-тегу из hdxproperties.
+'
+' Honeywell хранит привязку в нескольких возможных полях:
+'   PointName     — основное имя тега
+'   PV            — process variable (если PointName нет)
+'   OP            — output (если ни PointName, ни PV нет)
+'   PointParameter / Parameter — параметр тега (например, .PV, .OP, .SP)
+'
+' Итог: "PointName.PointParameter" или просто "PointName" если параметра нет.
+
+Private Function ParseHdxTag(ByVal strHdx As String) As String
+
+    Dim strTag As String, strPar As String
+
+    ' --- Попытка 1: имя точки ---
+    strTag = ParseHdxStr(strHdx, "PointName")
+    If strTag = "" Then strTag = ParseHdxStr(strHdx, "PV")
+    If strTag = "" Then strTag = ParseHdxStr(strHdx, "OP")
+
+    ' --- Попытка 2: параметр ---
+    strPar = ParseHdxStr(strHdx, "PointParameter")
+    If strPar = "" Then strPar = ParseHdxStr(strHdx, "Parameter")
+
+    ' --- Сборка: TAG.PARAM или просто TAG ---
+    If strTag <> "" And strPar <> "" Then
+        ParseHdxTag = strTag & "." & strPar
+    ElseIf strTag <> "" Then
+        ParseHdxTag = strTag
+    End If
+    ' Если ничего нет — возвращается "" (значение по умолчанию)
+End Function
+
+
+' ---------------------------------------------------------------
+' NormalizeColorToRgba : привести любой формат цвета к "rgba(r,g,b,a)".
+'
+' Поддерживаемые входные форматы:
+'   1) rgba(r,g,b,a)    — уже правильный, отдаём как есть
+'   2) rgb(r,g,b)       — добавляем ",1)" в конце для альфы
+'   3) #RRGGBB          — преобразуем HEX -> RGB
+'   4) #RGB             — короткая форма HEX (3 цифры -> 6 цифр)
+'   5) "red", "green", ... — список именованных цветов CSS
+'
+' Особые случаи:
+'   "" / "transparent" / "something" -> вернуть "" (= "нет цвета")
+'   ("something" — это специальное значение Honeywell для несуществующего цвета)
+
+Private Function NormalizeColorToRgba(ByVal strIn As String) As String
+
+    Dim strC As String
+    Dim lngR As Long, lngG As Long, lngB As Long
+
+    ' --- Нормализация: trim + нижний регистр ---
+    strC = LCase(Trim(strIn))
+
+    ' --- Особые случаи: "нет цвета" ---
+    If strC = "" Or strC = "transparent" Or strC = "something" Then Exit Function
+
+    ' --- Формат 1: уже rgba() ---
+    If Left(strC, 5) = "rgba(" Then
+        NormalizeColorToRgba = strC: Exit Function
+    End If
+
+    ' --- Формат 2: rgb() -> добавить альфа-канал ---
+    If Left(strC, 4) = "rgb(" Then
+        Dim strBody As String
+        ' Извлечь содержимое "r,g,b" из "rgb(r,g,b)"
+        ' Mid(strC, 5, Len(strC) - 5) пропускает первые 4 символа "rgb("
+        ' и берёт всё кроме последнего ")"
+        strBody = Mid(strC, 5, Len(strC) - 5)
+        NormalizeColorToRgba = "rgba(" & strBody & ",1)"
+        Exit Function
+    End If
+
+    ' --- Формат 3-4: HEX (#RRGGBB или #RGB) ---
+    If Left(strC, 1) = "#" Then
+        Dim strHex As String
+        strHex = Mid(strC, 2)                       ' Убрать "#"
+
+        ' Короткая форма #RGB -> развернуть в #RRGGBB
+        ' Например, #F0A -> #FF00AA
+        If Len(strHex) = 3 Then
+            strHex = String(2, Mid(strHex, 1, 1)) & _
+                     String(2, Mid(strHex, 2, 1)) & _
+                     String(2, Mid(strHex, 3, 1))
+        End If
+
+        ' Стандартная форма #RRGGBB — преобразовать в десятичные R,G,B
+        If Len(strHex) = 6 Then
+            On Error Resume Next                    ' На случай битого HEX
+            ' "&H" + hex = шестнадцатеричная константа VBA. CLng преобразует в Long.
+            lngR = CLng("&H" & Mid(strHex, 1, 2))   ' Первые 2 символа = R
+            lngG = CLng("&H" & Mid(strHex, 3, 2))   ' Следующие 2 = G
+            lngB = CLng("&H" & Mid(strHex, 5, 2))   ' Последние 2 = B
+            On Error GoTo 0
+            ' Собрать "rgba(r,g,b,1)" с алфа = 1 (непрозрачно)
+            NormalizeColorToRgba = "rgba(" & lngR & "," & lngG & "," & _
+                                    lngB & ",1)"
+            Exit Function
+        End If
+    End If
+
+    ' --- Формат 5: именованные CSS-цвета ---
+    ' Карта самых частых цветов в реальных DCS-экранах
+    Select Case strC
+        Case "black":   NormalizeColorToRgba = "rgba(0,0,0,1)"
+        Case "white":   NormalizeColorToRgba = "rgba(255,255,255,1)"
+        Case "red":     NormalizeColorToRgba = "rgba(255,0,0,1)"
+        Case "green":   NormalizeColorToRgba = "rgba(0,128,0,1)"
+        Case "blue":    NormalizeColorToRgba = "rgba(0,0,255,1)"
+        Case "yellow":  NormalizeColorToRgba = "rgba(255,255,0,1)"
+        Case "cyan":    NormalizeColorToRgba = "rgba(0,255,255,1)"
+        Case "magenta": NormalizeColorToRgba = "rgba(255,0,255,1)"
+        Case "gray", "grey": NormalizeColorToRgba = "rgba(128,128,128,1)"
+        Case "silver":  NormalizeColorToRgba = "rgba(192,192,192,1)"
+        Case "orange":  NormalizeColorToRgba = "rgba(255,165,0,1)"
+        Case "teal":    NormalizeColorToRgba = "rgba(0,128,128,1)"
+        Case Else:      NormalizeColorToRgba = ""   ' Неизвестный цвет -> ""
+    End Select
+End Function
+
+
+' ---------------------------------------------------------------
+' EscapeJson : экранирование спецсимволов для безопасной вставки в JSON-строку.
+'
+' Без экранирования следующие символы СЛОМАЮТ JSON:
+'   \   -> должен быть \\
+'   "   -> должна быть \"
+'   CR  -> должно быть \r
+'   LF  -> должно быть \n
+'   TAB -> должен быть \t
+'
+' Используется для пользовательского текста (innerText) и имён экранов.
+
+Private Function EscapeJson(ByVal strIn As String) As String
+
+    Dim strRet As String
+
+    strRet = strIn
+    ' ВАЖНЫЙ ПОРЯДОК: сначала экранируем сам \ (иначе следующие Replace
+    ' создали бы лишние \\ из своих \"   ->   \\\\")
+    strRet = Replace(strRet, "\", "\\")
+    strRet = Replace(strRet, """", "\""")        ' " -> \"
+    strRet = Replace(strRet, vbCr, "\r")         ' CR -> \r
+    strRet = Replace(strRet, vbLf, "\n")         ' LF -> \n
+    strRet = Replace(strRet, vbTab, "\t")        ' TAB -> \t
+    EscapeJson = strRet
+End Function
+
+
+' ============================================================================
+'  END OF MODULE  --  MigrationTool_V4_FULL  (V4.1 with tracking sheets)
+' ============================================================================

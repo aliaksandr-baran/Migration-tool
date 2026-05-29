@@ -1,0 +1,877 @@
+% =============================================================================
+%  HTM -> PDIX Migration Tool : Presentation  (27 slides)
+%  Compile with: pdfLaTeX (Overleaf)
+%  Images needed in same folder: prtscr.jpg  FCC3112.png  test_prstscr.png
+% =============================================================================
+\documentclass[10pt,aspectratio=169]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{colortbl}
+\usetikzlibrary{positioning,arrows.meta,calc,shapes.geometric,
+                fit,shadows,decorations.pathreplacing,patterns}
+\newcommand{\strike}[1]{%
+  \tikz[baseline]{\node[inner sep=1pt,outer sep=0pt](a){#1};%
+  \draw[red!70!black,thick](a.west)--(a.east);}}
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\definecolor{hwRed}  {RGB}{200, 30, 30}
+\definecolor{pivBlue}{RGB}{ 40, 80,160}
+\definecolor{phGray} {RGB}{230,230,235}
+\definecolor{phBord} {RGB}{140,140,160}
+\definecolor{doneGrn}{RGB}{ 60,160, 60}
+\definecolor{nextYel}{RGB}{200,150,  0}
+\definecolor{laterGr}{RGB}{120,120,120}
+\lstset{basicstyle=\ttfamily\tiny,keywordstyle=\color{blue!70!black}\bfseries,
+  stringstyle=\color{green!40!black},breaklines=true,frame=single,
+  backgroundcolor=\color{gray!8},rulecolor=\color{gray!40}}
+\title[HTM $\to$ PDIX]{From Honeywell DCS to PI Vision}
+\subtitle{Automated migration of operator screens}
+\author{Ales}
+\institute[]{Refinery Automation Engineering}
+\date{}
+
+\begin{document}
+\section{Introduction}
+
+% SLIDE 1 -- Title
+\begin{frame}\titlepage\end{frame}
+
+% SLIDE 2 -- Two systems
+\begin{frame}{Two systems, one refinery}
+  \vfill
+  \begin{columns}[c]
+    \column{0.45\textwidth}\centering
+      \textbf{\textcolor{hwRed}{Honeywell Experion}}\\[0.2em]
+      \textit{\small Legacy DCS}\\[0.4em]
+      \fbox{\includegraphics[width=\linewidth,height=0.45\textheight,keepaspectratio]{prtscr.jpg}}
+    \column{0.10\textwidth}\centering{\Huge$\Longrightarrow$}
+    \column{0.45\textwidth}\centering
+      \textbf{\textcolor{pivBlue}{PI Vision}}\\[0.2em]
+      \textit{\small Modern web HMI}\\[0.4em]
+      \fbox{\includegraphics[width=\linewidth,height=0.45\textheight,keepaspectratio]{test_prstscr.png}}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 3 -- Why migrate
+\begin{frame}{Why migrate at all?}
+  \vfill\centering
+  \begin{tikzpicture}[font=\footnotesize]
+    \node[font=\small\bfseries] at (5.5,4.4){Hundreds of screens to transfer};
+    \node[draw=red!60!black,fill=red!8,rounded corners=4pt,thick,
+          text width=10.4cm,align=left,inner sep=8pt,drop shadow] at (5.5,3.1){%
+      \textbf{\textcolor{red!60!black}{Manual re-creation in PI Vision}}\\[0.2em]
+      \scriptsize days per screen $\cdot$ inconsistent geometry $\cdot$ wrong colours $\cdot$ tag bindings forgotten};
+    \filldraw[fill=red!65!black,draw=black](0,1.8)rectangle(10.0,2.2);
+    \node[white,font=\tiny\bfseries] at (5,2.0){WEEKS per screen};
+    \node[draw=doneGrn!80!black,fill=green!8,rounded corners=4pt,thick,
+          text width=10.4cm,align=left,inner sep=8pt,drop shadow] at (5.5,0.6){%
+      \textbf{\textcolor{doneGrn!80!black}{Automated conversion tool}}\\[0.2em]
+      \scriptsize $<$30\,s per screen $\cdot$ deterministic $\cdot$ full audit report $\cdot$ repeatable};
+    \filldraw[fill=doneGrn,draw=black](0,-0.6)rectangle(0.6,-0.2);
+    \node[anchor=west,font=\tiny\bfseries] at (0.8,-0.4){SECONDS};
+    \draw[->](-0.2,-1.0)--(10.4,-1.0)node[right,font=\tiny]{time};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+\section{The Problem}
+
+% SLIDE 4 -- Common pitfalls
+\begin{frame}{Common pitfalls of manual conversion}
+  \vfill
+  \begin{columns}[t]
+    \column{0.32\textwidth}\centering
+      \begin{tikzpicture}[scale=0.95]
+        \draw[dashed,gray!60](0,0)rectangle(2,1);
+        \node[gray!60,font=\tiny]at(1,0.5){correct};
+        \draw[red!70!black,very thick,fill=red!10](0.7,-0.7)rectangle(2.7,0.3);
+        \node[red!70!black,font=\tiny]at(1.7,-0.2){shifted};
+        \draw[-Stealth,red!70!black,thick](1,0.5)--(1.7,-0.2);
+      \end{tikzpicture}\\[0.4em]
+      \footnotesize\textbf{Wrong coordinates}\\
+      \scriptsize\textit{off by pixels or units}
+    \column{0.32\textwidth}\centering
+      \begin{tikzpicture}[scale=0.95]
+        \draw[blue!70!black,very thick,fill=blue!20](0,0)rectangle(1.2,0.8);
+        \node[blue!70!black,font=\tiny]at(0.6,0.4){original};
+        \node[font=\tiny]at(0.6,-0.3){DCS};
+        \draw[orange!80!black,very thick,fill=orange!20](2,0)rectangle(3.2,0.8);
+        \node[orange!80!black,font=\tiny]at(2.6,0.4){wrong};
+        \node[font=\tiny]at(2.6,-0.3){PI Vision};
+        \node[red,font=\Large]at(1.6,0.4){$\neq$};
+      \end{tikzpicture}\\[0.4em]
+      \footnotesize\textbf{Wrong colours}\\
+      \scriptsize\textit{alarm states misread}
+    \column{0.32\textwidth}\centering
+      \begin{tikzpicture}[scale=0.95]
+        \draw[gray!70!black,very thick,fill=gray!15,rounded corners=2pt]
+          (0,0)rectangle(3,1);
+        \node[font=\scriptsize]at(0.6,0.7){Flow:};
+        \node[font=\large\bfseries,red]at(1.9,0.5){??.??};
+        \node[font=\scriptsize,gray]at(2.6,0.2){kg/h};
+        \node[font=\tiny,red!70!black]at(1.5,-0.3){$\times$\ no PI tag bound};
+      \end{tikzpicture}\\[0.4em]
+      \footnotesize\textbf{Missing tag bindings}\\
+      \scriptsize\textit{indicator shows nothing}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 5 -- HTM anatomy
+\begin{frame}[fragile]{What is inside one HTM file?}
+  \vfill
+  \begin{columns}[c]
+    \column{0.45\textwidth}
+    \begin{tikzpicture}[font=\footnotesize]
+      \filldraw[fill=yellow!20,draw=orange!70!black,thick,rounded corners=3pt]
+        (0,0)--(2.2,0)--(2.8,0.6)--(2.8,3.8)--(0,3.8)--cycle;
+      \draw[orange!60!black,thick](2.2,0)--(2.2,0.6)--(2.8,0.6);
+      \node[font=\small\bfseries,orange!60!black]at(1.4,3.4){FCC3112.htm};
+      \node[anchor=west,font=\scriptsize]at(0.2,2.9){Size:\ \ \ \ \textbf{689\,KB}};
+      \node[anchor=west,font=\scriptsize]at(0.2,2.4){DIV nodes:\ \textbf{939}};
+      \node[anchor=west,font=\scriptsize]at(0.2,1.9){Encoding:\ \textbf{CP-1250}};
+      \node[anchor=west,font=\scriptsize]at(0.2,1.4){Nesting:\ \ \textbf{up to 8 levels}};
+      \node[anchor=west,font=\scriptsize]at(0.2,0.9){Types:\ \ \ \textbf{CSS BEHAVIOR}};
+    \end{tikzpicture}
+    \column{0.55\textwidth}
+    \begin{lstlisting}[title={HTM source (snippet)}]
+<DIV id="rect003"
+ style="BEHAVIOR:url(#HDXVectorFactory#rectangle);
+        position:absolute;
+        left:120px; top:50px;
+        width:80px; height:40px;">
+  <DIV id="line007"
+   hdxproperties="linecolor:rgb(128,0,0);
+                  linewidth:2;
+                  points:0 0 80 40">
+  </DIV>
+</DIV>
+    \end{lstlisting}
+    \vspace{0.3em}
+    \scriptsize\textcolor{orange!70!black}{\textbf{Key challenge:}} BEHAVIOR token stripped by MSHTML
+  \end{columns}
+  \vfill
+\end{frame}
+
+\section{Source Material}
+
+% SLIDE 6 -- Full real DCS screen FCC3112
+\begin{frame}{Real operator screen: FCC 13R103 / 13R101}
+  \vfill\centering
+  \fbox{\includegraphics[width=0.96\linewidth,height=0.80\textheight,keepaspectratio]{FCC3112.png}}
+  \vfill
+\end{frame}
+
+% SLIDE 7 -- Elements bar chart
+\begin{frame}{Elements inside FCC3112}
+  \vfill
+  \begin{columns}[c]
+    \column{0.52\textwidth}\centering
+      \fbox{\includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{FCC3112.png}}
+    \column{0.48\textwidth}
+      \begin{tikzpicture}[font=\scriptsize]
+        \node[font=\small\bfseries,anchor=south]at(3.2,4.75){568 symbols total (FCC3112)};
+        \filldraw[fill=blue!55,draw=blue!70!black](0,4.2)rectangle(6.016,4.55);
+        \node[anchor=west,font=\tiny]at(6.116,4.375){188 statictext};
+        \filldraw[fill=green!55,draw=green!70!black](0,3.7)rectangle(3.680,4.05);
+        \node[anchor=west,font=\tiny]at(3.780,3.875){115 value};
+        \filldraw[fill=orange!65,draw=orange!80!black](0,3.2)rectangle(3.328,3.55);
+        \node[anchor=west,font=\tiny]at(3.428,3.375){104 polygon};
+        \filldraw[fill=red!55,draw=red!70!black](0,2.7)rectangle(2.720,3.05);
+        \node[anchor=west,font=\tiny]at(2.820,2.875){85 line};
+        \filldraw[fill=red!35,draw=red!60!black](0,2.2)rectangle(1.440,2.55);
+        \node[anchor=west,font=\tiny]at(1.540,2.375){45 polyline};
+        \filldraw[fill=purple!45,draw=purple!60!black](0,1.7)rectangle(0.736,2.05);
+        \node[anchor=west,font=\tiny]at(0.836,1.875){23 rectangle};
+        \filldraw[fill=gray!45,draw=gray!60](0,1.2)rectangle(0.224,1.55);
+        \node[anchor=west,font=\tiny]at(0.324,1.375){7 other};
+        \draw[->](-0.1,0.9)--(6.4,0.9)node[right,font=\tiny]{{count}};
+      \end{tikzpicture}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 8 -- Building blocks TikZ
+\begin{frame}{Building blocks}
+  \vfill
+  \begin{columns}[c]
+    \column{0.33\textwidth}\centering
+      \begin{tikzpicture}[font=\tiny]
+        \draw[draw=phBord,fill=phGray!50,rounded corners=3pt](-1.8,-1.4)rectangle(1.8,1.5);
+        \draw[blue!70!black,very thick,-Stealth](-1.3,1.0)--(1.3,0.5);
+        \node[font=\tiny,anchor=west]at(-1.3,1.3){\textbf{line}};
+        \draw[red!70!black,very thick](-1.3,-0.3)--(-0.6,0.2)--(0.2,-0.4)--(1.0,0.1)--(1.3,-0.4);
+        \node[font=\tiny,anchor=west]at(-1.3,0.0){\textbf{polyline}};
+      \end{tikzpicture}\\[0.3em]\footnotesize line $\bullet$ polyline
+    \column{0.33\textwidth}\centering
+      \begin{tikzpicture}[font=\tiny]
+        \draw[draw=phBord,fill=phGray!50,rounded corners=3pt](-1.8,-1.4)rectangle(1.8,1.5);
+        \draw[green!50!black,very thick,fill=green!20](-1.0,0.5)rectangle(1.0,1.2);
+        \node[font=\tiny,anchor=west]at(-1.3,1.3){\textbf{rectangle}};
+        \draw[orange!80!black,very thick,fill=orange!20](0,-0.6)ellipse(1.0 and 0.45);
+        \node[font=\tiny,anchor=west]at(-1.3,0.0){\textbf{oval}};
+      \end{tikzpicture}\\[0.3em]\footnotesize rectangle $\bullet$ oval
+    \column{0.33\textwidth}\centering
+      \begin{tikzpicture}[font=\tiny]
+        \draw[draw=phBord,fill=phGray!50,rounded corners=3pt](-1.8,-1.4)rectangle(1.8,1.5);
+        \node[font=\small\bfseries]at(0,0.8){FCC-3112};
+        \node[font=\tiny,anchor=west]at(-1.7,1.3){\textbf{text}};
+        \draw[gray!50,very thin](-1.0,-0.95)rectangle(1.0,-0.55);
+        \node[font=\small\bfseries,blue!70!black]at(0,-0.75){123.4 t/h};
+        \node[font=\tiny,anchor=west]at(-1.7,0.0){\textbf{value}};
+      \end{tikzpicture}\\[0.3em]\footnotesize text $\bullet$ value
+  \end{columns}
+  \vfill\begin{center}\scriptsize\textit{Also in PDIX: verticalgauge $\cdot$ polygon $\cdot$ group $\cdot$ image}\end{center}
+\end{frame}
+
+\section{Tool}
+
+% SLIDE 9 -- Architecture
+\begin{frame}{Tool architecture}
+  \vfill\centering
+  \begin{tikzpicture}[font=\scriptsize,
+    io/.style={draw=gray!70!black,fill=gray!15,rounded corners=3pt,thick,
+               minimum width=1.6cm,minimum height=0.72cm,align=center,drop shadow},
+    proc/.style={draw=blue!60!black,fill=blue!15,rounded corners=3pt,thick,
+                 minimum width=1.8cm,minimum height=0.72cm,align=center,drop shadow},
+    core/.style={draw=doneGrn!80!black,fill=green!20,rounded corners=3pt,very thick,
+                 minimum width=2.1cm,minimum height=0.72cm,align=center,drop shadow},
+    outbox/.style={draw=orange!70!black,fill=orange!20,rounded corners=3pt,thick,
+                   minimum width=1.7cm,minimum height=0.72cm,align=center,drop shadow},
+    arr/.style={-Stealth,thick,gray!60!black}]
+    \node[io]   (in)   at (0.0,2){HTM\\file};
+    \node[proc] (rd)   at (2.1,2){Read\\CP1250};
+    \node[proc] (pre)  at (4.2,2){Pre-parse\\BEHAVIOR};
+    \node[proc] (dom)  at (6.3,2){MSHTML\\DOM};
+    \node[core] (trav) at (8.5,2){Traverse+\\Convert};
+    \node[proc] (bld)  at (10.6,2){Build\\PDIX};
+    \node[outbox](pdix) at (12.8,2.55){.pdix\\UTF-8};
+    \node[outbox](rep)  at (12.8,1.45){Report\\.xlsx};
+    \draw[arr](in)--(rd);\draw[arr](rd)--(pre);\draw[arr](pre)--(dom);
+    \draw[arr](dom)--(trav);\draw[arr](trav)--(bld);
+    \draw[arr](bld.east)--++(0.25,0)|-(pdix.west);
+    \draw[arr](bld.east)--++(0.25,0)|-(rep.west);
+    \node[draw=purple!60!black,fill=purple!10,rounded corners=3pt,minimum width=3cm,
+          minimum height=0.5cm,font=\tiny,align=center](cfg)at(7,3.8)
+      {Config (Experion.xlsm) -- Inputs $\cdot$ Screens $\cdot$ Styles $\cdot$ HDX};
+    \draw[arr,dashed,purple!70!black](cfg.south)--(trav.north);
+    \node[draw=orange!50!black,fill=orange!8,rounded corners=3pt,dashed,
+          minimum width=1.8cm,minimum height=0.5cm,font=\tiny,align=center]
+      (aud)at(8.5,0.3){audit log};
+    \draw[arr,dashed,orange!70!black](trav.south)--(aud.north);
+    \draw[arr,dashed,orange!70!black](aud.east)-|(rep.south);
+    \node[font=\tiny,anchor=north west]at(-0.5,-0.5){%
+      \textbf{Legend:}\ \tikz\node[io,minimum width=0.4cm,minimum height=0.25cm,font=\tiny]{};\ I/O\quad
+      \tikz\node[proc,minimum width=0.4cm,minimum height=0.25cm,font=\tiny]{};\ processing\quad
+      \tikz\node[core,minimum width=0.4cm,minimum height=0.25cm,font=\tiny]{};\ core\quad
+      \tikz\node[outbox,minimum width=0.4cm,minimum height=0.25cm,font=\tiny]{};\ output};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 10 -- Outputs
+\begin{frame}{Outputs per run}
+  \vfill
+  \begin{columns}[c]
+    \column{0.42\textwidth}\centering
+      \begin{tikzpicture}[font=\scriptsize]
+        \filldraw[fill=yellow!30,draw=orange!70!black,thick,rounded corners=2pt]
+          (0,0)--(0.6,0)--(0.9,0.3)--(4.5,0.3)--(4.5,2.8)--(0,2.8)--cycle;
+        \node[font=\tiny\bfseries,anchor=north west]at(0.15,2.7){Output\_Migration\_2026-05-11/};
+        \filldraw[fill=blue!20,draw=blue!60!black,thick,rounded corners=1pt]
+          (0.4,1.6)rectangle(1.1,2.2);
+        \draw[blue!60!black,thick](0.95,2.2)--(0.95,2.05)--(1.1,2.05);
+        \node[font=\tiny\bfseries,blue!60!black]at(0.75,1.9){JSON};
+        \node[font=\tiny,anchor=west]at(1.25,1.9){\texttt{FCC3112.pdix}};
+        \filldraw[fill=green!25,draw=green!50!black,thick,rounded corners=1pt]
+          (0.4,0.7)rectangle(1.1,1.3);
+        \draw[green!50!black,thick](0.95,1.3)--(0.95,1.15)--(1.1,1.15);
+        \node[font=\tiny\bfseries,green!50!black]at(0.75,1.0){XLSX};
+        \node[font=\tiny,anchor=west]at(1.25,1.0){\texttt{FCC3112\_Report.xlsx}};
+      \end{tikzpicture}\\[0.3em]
+      \scriptsize Dated folder, 2 files per HTM
+    \column{0.58\textwidth}\centering
+      \begin{tikzpicture}[font=\tiny]
+        \filldraw[fill=white,draw=gray!60,thick](0,0)rectangle(6.5,3.2);
+        \filldraw[fill=blue!15,draw=gray!60](0,2.9)rectangle(6.5,3.2);
+        \node[font=\tiny\bfseries,anchor=west]at(0.2,3.05){Metric};
+        \node[font=\tiny\bfseries,anchor=west]at(3.5,3.05){Value};
+        \node[anchor=west]at(0.2,2.6){Source HTM};
+        \node[anchor=west]at(3.5,2.6){FCC3112.htm (689\,KB)};
+        \node[anchor=west]at(0.2,2.25){Total DOM nodes};
+        \node[anchor=west]at(3.5,2.25){939};
+        \filldraw[fill=green!25,draw=gray!40](0,1.65)rectangle(6.5,2.0);
+        \node[anchor=west]at(0.2,1.82){\textbf{MIGRATED}};
+        \node[anchor=west,font=\tiny\bfseries]at(3.5,1.82){412 (78\%)};
+        \filldraw[fill=yellow!30,draw=gray!40](0,1.3)rectangle(6.5,1.65);
+        \node[anchor=west]at(0.2,1.47){UNSUPPORTED};
+        \node[anchor=west]at(3.5,1.47){79 (15\%)};
+        \filldraw[fill=orange!30,draw=gray!40](0,0.95)rectangle(6.5,1.3);
+        \node[anchor=west]at(0.2,1.12){SKIPPED};
+        \node[anchor=west]at(3.5,1.12){26 (5\%)};
+        \filldraw[fill=red!25,draw=gray!40](0,0.6)rectangle(6.5,0.95);
+        \node[anchor=west]at(0.2,0.77){ERRORS};
+        \node[anchor=west]at(3.5,0.77){11 (2\%)};
+        \filldraw[fill=blue!30,draw=blue!50!black](0,-0.5)rectangle(1.3,0);
+        \node[font=\tiny\bfseries]at(0.65,-0.25){Summary};
+        \filldraw[fill=red!20,draw=gray!50](1.4,-0.5)rectangle(2.5,0);
+        \node[font=\tiny]at(1.95,-0.25){Errors};
+        \filldraw[fill=gray!15,draw=gray!50](2.6,-0.5)rectangle(3.9,0);
+        \node[font=\tiny]at(3.25,-0.25){Mapping};
+        \filldraw[fill=gray!15,draw=gray!50](4.0,-0.5)rectangle(5.4,0);
+        \node[font=\tiny]at(4.7,-0.25){TreeView};
+      \end{tikzpicture}\\[0.3em]
+      \scriptsize Report.xlsx: 4-sheet audit trail
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 11 -- Two screens compared
+\begin{frame}{Two real screens: FCC3112 vs FCC3201}
+  \vfill\centering
+  \begin{tabular}{lrr}
+    \toprule
+    \textbf{Metric} & \textbf{FCC3112} & \textbf{FCC3201} \\
+    \midrule
+    HTM file size       & 689\,KB  & 387\,KB \\
+    DOM nodes (DIV)     & 939      & 533     \\
+    PDIX symbols total  & 568      & 303     \\
+    \addlinespace
+    \rowcolor{blue!10}
+    statictext          & 188      &  98     \\
+    value               & 115      &  50     \\
+    \rowcolor{orange!15}
+    polygon             & 104      &  56     \\
+    line                &  85      &  47     \\
+    polyline            &  45      &  33     \\
+    rectangle           &  23      &  16     \\
+    \addlinespace
+    \rowcolor{green!15}
+    verticalgauge       &   4      &   1     \\
+    PI calculations     &   7      &   0     \\
+    \bottomrule
+  \end{tabular}\\[0.5em]
+  \scriptsize\textit{Both screens: same FCC refinery unit, different sections}
+  \vfill
+\end{frame}
+
+% SLIDE 12 -- PDIX JSON structure
+\begin{frame}[fragile]{The output: PDIX format}
+  \vfill
+  \begin{columns}[c]
+    \column{0.52\textwidth}
+\begin{lstlisting}[title={FCC3112.pdix (trimmed)}]
+{
+  "Display": {
+    "Name": "FCC3112",
+    "DisplayProperties": {
+      "BackgroundColor": "#000000"
+    },
+    "Symbols": [
+      {
+        "Name": "Symbol0",
+        "SymbolType": "rectangle",
+        "Configuration": {
+          "Left": 18.14, "Top": 6.43,
+          "Width": 144.38, "Height": 57.83,
+          "Fill": "rgba(0,0,0,1)"
+        }
+      },
+      {
+        "Name": "Symbol1",
+        "SymbolType": "line",
+        "Configuration": {
+          "Left": 21.3, "Top": 9.1,
+          "Stroke": "rgba(128,128,128,1)",
+          "StrokeWidth": 2.00
+        }
+      }
+    ]
+  }
+}
+\end{lstlisting}
+    \column{0.48\textwidth}
+      \begin{tikzpicture}[font=\scriptsize,
+          bx/.style={draw,rounded corners=2pt,fill=blue!10,thick,
+                     align=center,minimum width=3.8cm,minimum height=0.6cm,drop shadow}]
+        \node[bx,fill=gray!20](root)at(0,3.5){JSON root};
+        \node[bx,fill=blue!15](disp)at(0,2.7){Display};
+        \node[bx,fill=green!20](meta)at(-1.8,1.8){Name, BG color\\Calculations};
+        \node[bx,fill=orange!20](syms)at(1.8,1.8){Symbols[ ]\\568 entries};
+        \node[bx,fill=red!15](sym)at(1.8,0.7){SymbolType\\Configuration};
+        \draw[-Stealth,thick](root)--(disp);
+        \draw[-Stealth,thick](disp)--(meta);
+        \draw[-Stealth,thick](disp)--(syms);
+        \draw[-Stealth,thick](syms)--(sym);
+      \end{tikzpicture}\\[0.5em]
+      \scriptsize\textbf{361\,KB} output for 568 symbols\\
+      Imported directly into PI Vision
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 13 -- PI tag binding
+\begin{frame}{PI tag binding \& calculations}
+  \vfill
+  \begin{columns}[c]
+    \column{0.48\textwidth}
+      \begin{tikzpicture}[font=\scriptsize,
+          tag/.style={draw=blue!60!black,fill=blue!10,rounded corners=3pt,
+                      thick,minimum width=4cm,minimum height=0.62cm,align=center,drop shadow}]
+        \node[font=\small\bfseries,anchor=south]at(2,3.9){Data flow};
+        \node[draw=gray!60,fill=gray!10,rounded corners=3pt,thick,
+              minimum width=4cm,minimum height=0.62cm,align=center](pi)at(2,3.2){PI server: \texttt{spi\_vds}};
+        \node[tag](t1)at(2,2.4){\texttt{SFCC13FC2008.PV}};
+        \node[tag](t2)at(2,1.65){\texttt{SFCC13FI3298.PV}};
+        \node[draw=orange!70!black,fill=orange!15,rounded corners=3pt,thick,
+              minimum width=4cm,minimum height=0.75cm,align=center](calc)at(2,0.7)
+          {Calculation\\[0.1em]\tiny\texttt{100 * FI3298 / FC2008}};
+        \node[draw=doneGrn!80!black,fill=green!15,rounded corners=3pt,thick,
+              minimum width=4cm,minimum height=0.6cm,align=center](dsp)at(2,-0.2)
+          {Value symbol on screen};
+        \draw[-Stealth,thick](pi)--(t1);\draw[-Stealth,thick](pi)--(t2);
+        \draw[-Stealth,thick](t1)--(calc);\draw[-Stealth,thick](t2)--(calc);
+        \draw[-Stealth,thick](calc)--(dsp);
+      \end{tikzpicture}
+    \column{0.52\textwidth}
+      \textbf{FCC3112 -- 7 PI calculations:}\\[0.5em]
+      \begin{tikzpicture}[font=\tiny]
+                  \filldraw[fill=orange!15,draw=orange!50!black,rounded corners=1pt]
+            (0,2.88)rectangle(7.4,3.25);
+          \node[anchor=west]at(0.1,3.06){\texttt{13FI3298/FC2008}: 100 * FI3298 / FC2008};
+          \filldraw[fill=orange!15,draw=orange!50!black,rounded corners=1pt]
+            (0,2.40)rectangle(7.4,2.77);
+          \node[anchor=west]at(0.1,2.58){\texttt{13FI4056/FC2008}: 100 * FI4056 / FC2008};
+          \filldraw[fill=orange!15,draw=orange!50!black,rounded corners=1pt]
+            (0,1.92)rectangle(7.4,2.29);
+          \node[anchor=west]at(0.1,2.10){\texttt{13FI6023/FC2008}: 100 * FI6023 / FC2008};
+          \filldraw[fill=orange!15,draw=orange!50!black,rounded corners=1pt]
+            (0,1.44)rectangle(7.4,1.81);
+          \node[anchor=west]at(0.1,1.62){\texttt{13LC1058}: LC1058.PV * 1602 / 1000};
+          \filldraw[fill=orange!15,draw=orange!50!black,rounded corners=1pt]
+            (0,0.96)rectangle(7.4,1.33);
+          \node[anchor=west]at(0.1,1.14){\texttt{13LI1115}: LI1115.PV * 453 / 1000};
+          \filldraw[fill=orange!15,draw=orange!50!black,rounded corners=1pt]
+            (0,0.48)rectangle(7.4,0.85);
+          \node[anchor=west]at(0.1,0.66){\texttt{13TI1102-7}: TI1102 - TI1107};
+          \filldraw[fill=orange!15,draw=orange!50!black,rounded corners=1pt]
+            (0,0.00)rectangle(7.4,0.37);
+          \node[anchor=west]at(0.1,0.18){\texttt{13XC1117}: XC1117.PV * 138 / 1000};
+      \end{tikzpicture}\\[0.4em]
+      \scriptsize Refresh: 60s $\cdot$ Server: \texttt{spi\_vds}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 14 -- Code structure
+\begin{frame}{Code structure \& deployment}
+  \vfill
+  \begin{columns}[c]
+    \column{0.50\textwidth}
+    \begin{tikzpicture}[font=\scriptsize,
+        mod/.style={draw=blue!60!black,fill=blue!12,rounded corners=4pt,very thick,
+                    minimum width=5.2cm,minimum height=0.8cm,align=left,
+                    inner sep=6pt,drop shadow}]
+      \node[mod,fill=purple!15,draw=purple!60!black](cfg)at(0,3.2)
+        {\textbf{modConfig}\ \textcolor{gray}{(434 lines)}\\
+         \tiny Reads 4 Excel sheets; fills global dicts};
+      \node[mod,fill=green!15,draw=doneGrn!70!black](ini)at(0,2.1)
+        {\textbf{modInit\_V4}\ \textcolor{gray}{(360 lines)}\\
+         \tiny Creates output folder; builds Report.xlsx};
+      \node[mod,fill=blue!15](mai)at(0,1.0)
+        {\textbf{MigrationTool\_V4\_FULL}\ \textcolor{gray}{(1\,897 lines)}\\
+         \tiny DOM parse $\to$ traverse $\to$ convert $\to$ PDIX};
+      \draw[-Stealth,thick](cfg.south)--(ini.north);
+      \draw[-Stealth,thick](ini.south)--(mai.north);
+      \node[draw=orange!60!black,fill=orange!15,rounded corners=3pt,thick,
+            minimum width=5.2cm,minimum height=0.55cm,align=center,font=\tiny]
+        at(0,-0.1){Experion.xlsm -- single file, no installation};
+      \draw[-Stealth,dashed,thick,orange!60!black](mai.south)--++(0,-0.35);
+    \end{tikzpicture}
+    \column{0.50\textwidth}
+    \begin{tikzpicture}[font=\scriptsize]
+      \node[font=\small\bfseries]at(3.2,4.0){5-step deployment};
+        \filldraw[fill=blue!15,draw=blue!50!black,rounded corners=2pt]
+          (0.4,3.20)rectangle(5.9,3.62);
+        \node[anchor=west,font=\tiny]at(0.6,3.41){\textbf{1.}\ Open Experion.xlsm in Excel};
+        \filldraw[fill=blue!15,draw=blue!50!black,rounded corners=2pt]
+          (0.4,2.58)rectangle(5.9,3.00);
+        \node[anchor=west,font=\tiny]at(0.6,2.79){\textbf{2.}\ Click ``Run Migration'' button};
+        \filldraw[fill=blue!15,draw=blue!50!black,rounded corners=2pt]
+          (0.4,1.96)rectangle(5.9,2.38);
+        \node[anchor=west,font=\tiny]at(0.6,2.17){\textbf{3.}\ Select HTM file (file dialog)};
+        \filldraw[fill=blue!15,draw=blue!50!black,rounded corners=2pt]
+          (0.4,1.34)rectangle(5.9,1.76);
+        \node[anchor=west,font=\tiny]at(0.6,1.55){\textbf{4.}\ Wait \textless{}30 seconds};
+        \filldraw[fill=blue!15,draw=blue!50!black,rounded corners=2pt]
+          (0.4,0.72)rectangle(5.9,1.14);
+        \node[anchor=west,font=\tiny]at(0.6,0.93){\textbf{5.}\ Import .pdix into PI Vision};
+      \node[draw=doneGrn!80!black,fill=green!12,rounded corners=3pt,thick,
+            minimum width=5.5cm,minimum height=0.5cm,align=center,font=\tiny]
+        at(3.15,0.0){No VBA knowledge required for end user};
+    \end{tikzpicture}
+  \end{columns}
+  \vfill
+\end{frame}
+
+\section{Core Logic}
+
+% SLIDE 15 -- Trick #1 BEHAVIOR
+\begin{frame}{Trick \#1: the BEHAVIOR token}
+  \vfill\centering
+  \begin{tikzpicture}[font=\footnotesize]
+    \node[draw=red!50!black,fill=red!5,rounded corners=4pt,thick,
+          align=left,inner sep=8pt,text width=5cm,drop shadow](raw)at(0,0){%
+      \textbf{\textcolor{red!50!black}{Raw HTML (before parse)}}\\[0.4em]
+      \texttt{\tiny <DIV id="line\_001"}\\
+      \texttt{\tiny\ style="}\colorbox{yellow!60}{\texttt{\tiny BEHAVIOR:url(\#...\#line);}}\\
+      \texttt{\tiny\ \ \ \ \ left:120px; top:50px;"}};
+    \draw[-Stealth,ultra thick,gray!70!black](5.2,-0.7)--(7.9,-0.7)
+      node[midway,above,font=\scriptsize\bfseries,black]{MSHTML}
+      node[midway,below,font=\scriptsize,black]{strips token};
+    \node[draw=blue!50!black,fill=blue!5,rounded corners=4pt,thick,
+          align=left,inner sep=8pt,text width=5cm,drop shadow](dom)at(8,0){%
+      \textbf{\textcolor{blue!50!black}{After MSHTML (DOM)}}\\[0.4em]
+      \texttt{\tiny <DIV id="line\_001"}\\
+      \texttt{\tiny\ style="}\strike{\textcolor{gray!30!black}{\texttt{\tiny BEHAVIOR:url(\#...\#line);}}}\\
+      \texttt{\tiny\ \ \ \ \ left:120px; top:50px;"}};
+    \node[draw=doneGrn!80!black,fill=green!10,rounded corners=4pt,thick,
+          inner sep=8pt,text width=12.5cm,align=center]at(6.5,-3.0){%
+      \textbf{\textcolor{doneGrn!80!black}{Solution:}} scan raw HTML \emph{before} building the DOM
+      $\Rightarrow$ dictionary \texttt{\{id $\to$ element type\}}};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 16 -- Trick #2 Leaf/Container
+\begin{frame}{Trick \#2: Leaf vs Container}
+  \vfill\centering
+  \begin{tikzpicture}[
+    container/.style={draw=blue!60!black,fill=blue!20,rounded corners=3pt,thick,
+                      minimum width=1.8cm,minimum height=0.6cm,align=center,drop shadow},
+    leaf/.style={draw=doneGrn!80!black,fill=green!25,rounded corners=3pt,thick,
+                 minimum width=1.6cm,minimum height=0.6cm,align=center,drop shadow},
+    edge/.style={-Stealth,thick,gray!70}]
+    \node[container](page)at(5.5,4){\textbf{Page}};
+    \node[container](g1)at(2,2.6){Group A};
+    \node[leaf](r1)at(5.5,2.6){Rect};
+    \node[container](g2)at(9,2.6){Group B};
+    \node[leaf](l1)at(1,1.1){Line 1};
+    \node[leaf](l2)at(3,1.1){Line 2};
+    \node[leaf](o1)at(9,1.1){Oval};
+    \draw[edge](page)--(g1);\draw[edge](page)--(r1);\draw[edge](page)--(g2);
+    \draw[edge](g1)--(l1);\draw[edge](g1)--(l2);\draw[edge](g2)--(o1);
+    \foreach \n in {l1,l2,o1,r1}
+      \node[font=\tiny,doneGrn!80!black,below=1pt of \n]{$\to$ PDIX};
+    \node[container,anchor=west](lc)at(11.5,3.5){Container};
+    \node[font=\tiny,right=2pt of lc,align=left]{1+ DIV children\\passes props down};
+    \node[leaf,anchor=west,below=0.5cm of lc](ll){Leaf};
+    \node[font=\tiny,right=2pt of ll,align=left]{0 DIV children\\writes to PDIX};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 17 -- Trick #3 Property inheritance
+\begin{frame}{Trick \#3: Property inheritance}
+  \vfill\centering
+  \begin{tikzpicture}[font=\footnotesize,
+    prop/.style={draw,rounded corners=3pt,minimum width=3.6cm,
+                 minimum height=0.75cm,align=center,thick,drop shadow}]
+    \node[font=\small\bfseries]at(2.8,4.4){OVERRIDE};
+    \node[font=\scriptsize\itshape]at(2.8,4.1){colours $\cdot$ line width $\cdot$ fill};
+    \node[prop,fill=red!25,draw=red!60!black](op)at(2.8,3.4){Parent: \textcolor{red!70!black}{\textbf{red}}};
+    \node[prop,fill=blue!25,draw=blue!60!black](oc)at(2.8,2.2){Child: \textcolor{blue!70!black}{\textbf{blue}}};
+    \node[prop,fill=blue!40,draw=blue!80!black,very thick](or)at(2.8,0.9){Result: \textcolor{blue!70!black}{\textbf{blue}}};
+    \draw[-Stealth,ultra thick,red!60!black](op)--(oc);
+    \draw[-Stealth,ultra thick,blue!60!black](oc)--(or);
+    \node[font=\tiny\bfseries,blue!60!black,right=4pt of oc]{child wins};
+    \draw[dashed,gray!60,thick](6.3,0.2)--(6.3,4.7);
+    \node[font=\small\bfseries]at(9.8,4.4){ACCUMULATE};
+    \node[font=\scriptsize\itshape]at(9.8,4.1){rotation $\cdot$ X/Y offset};
+    \node[prop,fill=orange!25,draw=orange!70!black](ap)at(9.8,3.4){Parent: rotation = 30$^\circ$};
+    \node[prop,fill=orange!35,draw=orange!70!black](ac)at(9.8,2.2){Child: rotation = 15$^\circ$};
+    \node[prop,fill=orange!60,draw=orange!80!black,very thick](ar)at(9.8,0.9){Result: \textbf{45$^\circ$}};
+    \draw[-Stealth,ultra thick,orange!70!black](ap)--(ac);
+    \draw[-Stealth,ultra thick,orange!70!black](ac)--(ar);
+    \node[font=\tiny\bfseries,orange!80!black,right=4pt of ac]{$30+15$};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 18 -- Trick #4 Coordinates
+\begin{frame}{Trick \#4: Coordinate space}
+  \vfill\centering
+  \begin{tikzpicture}[font=\footnotesize]
+    \node[font=\small\bfseries,anchor=south]at(2.5,4.2){HTM canvas};
+    \node[font=\scriptsize\itshape,anchor=south]at(2.5,3.9){e.g. 1280$\times$1024\,px};
+    \draw[draw=red!60!black,fill=red!5,very thick](0,0)rectangle(5,3.8);
+    \filldraw[red!70!black](0,3.8)circle(1.5pt);
+    \node[font=\tiny,red!70!black,anchor=south west]at(0.05,3.8){(0,0)};
+    \draw[blue!70!black,ultra thick,-Stealth](1.0,2.3)--(3.5,0.8);
+    \node[draw=doneGrn!80!black,fill=green!10,rounded corners=4pt,thick,
+          inner sep=5pt,font=\tiny,align=center](fm)at(7.5,1.9){%
+      \textbf{scale ratio}\\[0.2em]
+      $r=\min\!\left(\dfrac{W_{piv}}{W_{htm}},\dfrac{H_{piv}}{H_{htm}}\right)$\\[0.4em]
+      uniform $\Rightarrow$ no distortion};
+    \draw[-Stealth,ultra thick,doneGrn!70!black](5.2,2.2)--(5.9,2.2);
+    \draw[-Stealth,ultra thick,doneGrn!70!black](9.1,2.2)--(9.8,2.2);
+    \node[font=\small\bfseries,anchor=south]at(12.5,4.2){PI Vision canvas};
+    \node[font=\scriptsize\itshape,anchor=south]at(12.5,3.9){fixed 1667.68$\times$708.66};
+    \draw[draw=blue!60!black,fill=blue!5,very thick](10,0)rectangle(15,3.8);
+    \filldraw[blue!70!black](10.2,3.6)circle(1.5pt);
+    \node[font=\tiny,blue!70!black,anchor=south west]at(10.25,3.55){(PIV\_LEFT, PIV\_TOP)};
+    \draw[blue!70!black,ultra thick,-Stealth](10.6,2.5)--(13.0,1.2);
+    \node[draw=gray!50,fill=gray!8,rounded corners=3pt,thick,inner sep=5pt,
+          font=\footnotesize,align=center,minimum width=14cm]at(7.5,-0.65){%
+      $X_{piv}=\text{PIV\_LEFT}+(\text{offset\_left}+\text{left})\times r$
+      \qquad
+      $Y_{piv}=\text{PIV\_TOP}+(\text{offset\_top}+\text{top})\times r$};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 19 -- Trick #5 Colour normalisation
+\begin{frame}{Trick \#5: Colour normalisation}
+  \vfill\centering
+  \begin{tikzpicture}[font=\scriptsize,
+    inbox/.style={draw=gray!60,fill=gray!10,rounded corners=3pt,thick,
+                  minimum width=5cm,minimum height=0.62cm,align=center},
+    outbx/.style={draw=doneGrn!80!black,fill=green!15,rounded corners=3pt,
+                  very thick,minimum width=5cm,minimum height=0.62cm,align=center,drop shadow}]
+    \node[font=\small\bfseries]at(7.5,4.3){All input formats $\to$ one output format for JSON};
+    \foreach \i/\txt in {
+      0/{\texttt{\#c0c0c0}\ (hex 6-digit)},
+      1/{\texttt{\#CCC}\ \ (hex 3-digit)},
+      2/{\texttt{rgb(192,192,192)}},
+      3/{\texttt{rgba(0,0,0,1)}\ (ok already)},
+      4/{\texttt{gray}\ (CSS name)},
+      5/{\texttt{something}\ (Honeywell null)}}{
+      \node[inbox]at(3.5,3.6-\i*0.65){\txt};}
+    \node[outbx,minimum height=2.5cm,text width=4.5cm,align=center]at(11.5,1.25){%
+      \textbf{\textcolor{doneGrn!80!black}{PDIX JSON}}\\[0.5em]
+      \texttt{rgba(192,192,192,1)}\\[0.2em]
+      \texttt{rgba(192,192,192,1)}\\[0.2em]
+      \texttt{rgba(192,192,192,1)}\\[0.2em]
+      \texttt{rgba(0,0,0,1)}\\[0.2em]
+      \texttt{rgba(128,128,128,1)}\\[0.2em]
+      \texttt{""}\ (transparent)};
+    \foreach \i in {0,...,5}
+      \draw[-Stealth,gray!60!black](5.95,3.6-\i*0.65)--(8.85,3.6-\i*0.65);
+    \node[draw=orange!70!black,fill=orange!12,rounded corners=3pt,thick,
+          inner sep=5pt,font=\tiny,align=center]at(7.5,-0.45){%
+      \textbf{SK locale fix:}\ \texttt{FmtDbl(x) = Replace(Format(x,"0.00"),",",".")}};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 20 -- Trick #6 Line bounding box
+\begin{frame}{Trick \#6: Line bounding box}
+  \vfill\centering
+  \begin{tikzpicture}[font=\scriptsize]
+    \draw[blue!70!black,line width=4pt](-1,0.5)--(5,-1.5)
+      node[midway,above,font=\tiny,blue!70!black]{line (StrokeWidth=4)};
+    \filldraw[blue!80!black](-1,0.5)circle(2pt)node[above,font=\tiny]{P1};
+    \filldraw[blue!80!black](5,-1.5)circle(2pt)node[below,font=\tiny]{P2};
+    \draw[red!70!black,dashed,very thick](-2.5,2.0)rectangle(6.5,-3.0);
+    \node[font=\tiny,red!70!black,anchor=north west]at(-2.5,-3.0)
+      {bounding box (Left, Top, Width, Height)};
+    \draw[<->,orange!80!black,thick](-1.0,0.5)--(-1.0,2.0)
+      node[midway,right,font=\tiny,orange!80!black]{margin $= 1.89+(sw-1)\times0.38$};
+    \node[draw=gray!50,fill=gray!8,rounded corners=3pt,thick,inner sep=6pt,
+          font=\footnotesize,minimum width=11cm]at(2.0,-4.2){%
+      margin $=$ LINE\_PERP\_BASE $+($ StrokeWidth $-1)\times$ LINE\_PERP\_INC
+      $\Rightarrow$ PDIX box always encloses the painted stroke};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+\section{Results}
+
+% SLIDE 21 -- Results dashboard
+\begin{frame}{Current results}
+  \vfill\centering
+  \begin{tikzpicture}[font=\footnotesize]
+    \node[draw=doneGrn!80!black,fill=green!15,rounded corners=5pt,very thick,
+          minimum width=3.8cm,minimum height=2.2cm,align=center,drop shadow]at(0,3){%
+      {\Huge\textbf{\textcolor{doneGrn!80!black}{$\sim$75\%}}}\\[0.4em]\scriptsize migration rate};
+    \node[draw=blue!60!black,fill=blue!15,rounded corners=5pt,very thick,
+          minimum width=3.8cm,minimum height=2.2cm,align=center,drop shadow]at(4.8,3){%
+      {\Huge\textbf{\textcolor{blue!50!black}{6}}}\\[0.4em]\scriptsize element types\\implemented};
+    \node[draw=orange!70!black,fill=orange!20,rounded corners=5pt,very thick,
+          minimum width=3.8cm,minimum height=2.2cm,align=center,drop shadow]at(9.6,3){%
+      {\Huge\textbf{\textcolor{orange!60!black}{$<$30\,s}}}\\[0.4em]\scriptsize per screen};
+    \node[anchor=west,font=\scriptsize\bfseries]at(-2.0,0.9){FCC3112 outcome:};
+    \filldraw[fill=doneGrn,draw=black](-2.0,0.2)rectangle(5.8,0.7);
+    \node[white,font=\tiny\bfseries]at(1.9,0.45){MIGRATED 412 (78\%)};
+    \filldraw[fill=yellow!60!orange,draw=black](5.8,0.2)rectangle(7.25,0.7);
+    \node[font=\tiny,anchor=south]at(6.5,0.7){UNSUP 15\%};
+    \filldraw[fill=orange!75,draw=black](7.25,0.2)rectangle(7.75,0.7);
+    \filldraw[fill=red!70,draw=black](7.75,0.2)rectangle(7.95,0.7);
+    \node[font=\tiny,anchor=north]at(7.5,0.2){5\%};
+    \node[font=\tiny,anchor=north]at(7.88,0.2){2\%};
+    \node[font=\scriptsize\itshape]at(3.0,-0.55)
+      {VBA (primary) $\cdot$ Python port $\cdot$ Excel-driven config $\cdot$ full audit report};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 22 -- Before & After
+\begin{frame}{Before \& After: FCC3112}
+  \vfill
+  \begin{columns}[c]
+    \column{0.50\textwidth}\centering
+      \textbf{\textcolor{hwRed}{Honeywell DCS (source)}}\\[0.3em]
+      \fbox{\includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{prtscr.jpg}}
+    \column{0.50\textwidth}\centering
+      \textbf{\textcolor{pivBlue}{PI Vision (converted)}}\\[0.3em]
+      \fbox{\includegraphics[width=\linewidth,height=0.62\textheight,keepaspectratio]{test_prstscr.png}}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 23 -- Polygon challenge
+\begin{frame}{The hard part: polygon = vessel shapes}
+  \vfill
+  \begin{columns}[c]
+    \column{0.55\textwidth}\centering
+      \fbox{\includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{FCC3112.png}}
+    \column{0.45\textwidth}
+      \begin{tikzpicture}[font=\scriptsize]
+        \node[font=\small\bfseries,anchor=south]at(3,4.0){FCC3112: 104 polygons};
+        \draw[orange!80!black,very thick,fill=orange!15]
+          (1.5,0.3)--(1.5,2.2)
+          to[out=90,in=180](2.0,2.8)
+          to[out=0,in=90](2.5,2.2)
+          --(2.5,0.3)
+          to[out=270,in=0](2.0,-0.2)
+          to[out=180,in=270](1.5,0.3);
+        \node[font=\tiny\bfseries,orange!70!black]at(2.0,1.3){13R103};
+        \node[draw=red!60!black,fill=red!10,rounded corners=3pt,thick,
+              inner sep=5pt,font=\tiny,align=center,text width=4cm]at(3.5,-1.0){%
+          \textbf{Problem:}\ vessel shapes = closed 34-point polygons.
+          Not yet in V4 converter.};
+        \node[draw=doneGrn!80!black,fill=green!10,rounded corners=3pt,thick,
+              inner sep=5pt,font=\tiny,align=center,text width=4cm]at(3.5,-2.5){%
+          \textbf{Next step:}\ add polygon type
+          $\to$ +18\% migration rate};
+      \end{tikzpicture}
+  \end{columns}
+  \vfill
+\end{frame}
+
+\section{Future}
+
+% SLIDE 24 -- Roadmap kanban
+\begin{frame}{Roadmap}
+  \vfill\centering
+  \begin{tikzpicture}[font=\footnotesize,
+    card/.style={rounded corners=2pt,minimum width=3.4cm,minimum height=0.58cm,
+                 align=center,font=\scriptsize,draw,thick}]
+    \filldraw[fill=green!10,draw=doneGrn!70,rounded corners=5pt,very thick]
+      (0,0)rectangle(4.0,5.8);
+    \filldraw[fill=yellow!15,draw=nextYel!70,rounded corners=5pt,very thick]
+      (4.3,0)rectangle(8.3,5.8);
+    \filldraw[fill=gray!12,draw=laterGr!60,rounded corners=5pt,very thick]
+      (8.6,0)rectangle(12.6,5.8);
+    \node[font=\small\bfseries,doneGrn!70!black]at(2.0,5.4){DONE \checkmark};
+    \node[font=\small\bfseries,nextYel!60!black]at(6.3,5.4){NEXT};
+    \node[font=\small\bfseries,laterGr!60!black]at(10.6,5.4){LATER};
+    \foreach \i/\t in {0/line,1/polyline,2/rectangle,3/oval,4/text,5/value}{
+      \node[card,fill=green!35,draw=doneGrn!70!black]at(2.0,4.65-\i*0.65){\t};}
+    \foreach \i/\t in {0/polygon,1/wedge,2/{PI tag binding},3/verticalgauge}{
+      \node[card,fill=yellow!50,draw=nextYel!80!black]at(6.3,4.65-\i*0.65){\t};}
+    \foreach \i/\t in
+      {0/{valves (state)},1/multistate,2/{arcs / bezier},3/{trend / chart},4/{group containers}}{
+      \node[card,fill=gray!25,draw=laterGr!70]at(10.6,4.65-\i*0.65){\t};}
+    \draw[-Stealth,ultra thick,gray!50](4.05,0.4)--(4.25,0.4);
+    \draw[-Stealth,ultra thick,gray!50](8.35,0.4)--(8.55,0.4);
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 25 -- Impact estimate
+\begin{frame}{Expected impact}
+  \vfill\centering
+  \begin{tikzpicture}[font=\footnotesize]
+    \node[font=\small\bfseries]at(7.5,4.5){Migration of the full refinery DCS screen library};
+    \node[anchor=east,font=\scriptsize]at(-0.1,3.5){\textbf{Manual}};
+    \filldraw[fill=red!60!black,draw=black](0,3.2)rectangle(13.5,3.8);
+    \node[white,font=\scriptsize\bfseries]at(6.75,3.5)
+      {350 screens $\times$ 3 days = \textbf{$\sim$1050 engineer-days}};
+    \node[anchor=east,font=\scriptsize]at(-0.1,2.5){\textbf{Tool (V4)}};
+    \filldraw[fill=doneGrn!80,draw=black](0,2.2)rectangle(5.4,2.8);
+    \node[white,font=\scriptsize\bfseries]at(2.7,2.5){75\% auto};
+    \filldraw[fill=orange!70,draw=black](5.4,2.2)rectangle(7.2,2.8);
+    \node[font=\scriptsize\bfseries]at(6.3,2.5){25\% fix};
+    \node[anchor=west,font=\scriptsize]at(7.3,2.5){\textbf{$\sim$263 engineer-days}};
+    \node[draw=doneGrn!80!black,fill=green!12,rounded corners=5pt,very thick,
+          inner sep=10pt,text width=4.5cm,align=center,drop shadow]at(12.0,3.0){%
+      \textbf{\textcolor{doneGrn!80!black}{Saving}}\\[0.4em]
+      {\Large\textbf{$\sim$787 days}}\\[0.2em]
+      \scriptsize($\approx$3.5 engineer-years)};
+    \node[font=\scriptsize\itshape,anchor=north]at(7.5,1.5)
+      {After full roadmap: polygon + valve + multistate $\to$ $>$95\% rate $\to$ $<$50 days total};
+  \end{tikzpicture}
+  \vfill
+\end{frame}
+
+% SLIDE 26 -- Open challenges
+\begin{frame}{Open challenges}
+  \vfill
+  \begin{columns}[t]
+    \column{0.50\textwidth}
+      \textbf{Technical gaps}\\[0.6em]
+      \begin{tikzpicture}[font=\scriptsize,
+        item/.style={draw=red!50!black,fill=red!8,rounded corners=3pt,thick,
+                     minimum width=6cm,minimum height=0.62cm,align=left,inner sep=6pt}]
+        \foreach \i/\t in {
+          0/{Polygon (34-pt vessel shapes)},
+          1/{State-driven valve animation},
+          2/{Dynamic multistate indicators},
+          3/{Bezier curves \& arcs},
+          4/{Group / image containers}}{
+          \node[item]at(3.1,2.6-\i*0.75){\t};}
+      \end{tikzpicture}
+    \column{0.50\textwidth}
+      \textbf{Engineering challenges}\\[0.6em]
+      \begin{tikzpicture}[font=\scriptsize,
+        item/.style={draw=orange!60!black,fill=orange!8,rounded corners=3pt,thick,
+                     minimum width=6cm,minimum height=0.62cm,align=left,inner sep=6pt}]
+        \foreach \i/\t in {
+          0/{Screen naming (id $\to$ description)},
+          1/{Tag prefix mapping (SK/EN units)},
+          2/{PI calculation re-creation},
+          3/{Colour semantics (alarm states)},
+          4/{Screen layout validation}}{
+          \node[item]at(3.1,2.6-\i*0.75){\t};}
+      \end{tikzpicture}
+  \end{columns}
+  \vfill
+\end{frame}
+
+% SLIDE 27 -- Thank you
+\begin{frame}
+  \vfill\centering
+  {\Huge\textbf{Thank you}}\\[0.7em]
+  {\Large\textit{Questions?}}\\[1.0em]
+  \begin{columns}[c]
+    \column{0.50\textwidth}\centering
+      \fbox{\includegraphics[width=\linewidth,height=0.42\textheight,
+            keepaspectratio]{FCC3112.png}}\\
+      \scriptsize\textit{Source: Honeywell DCS (FCC3112)}
+    \column{0.50\textwidth}\centering
+      \fbox{\includegraphics[width=\linewidth,height=0.42\textheight,
+            keepaspectratio]{test_prstscr.png}}\\
+      \scriptsize\textit{Result: PI Vision display}
+  \end{columns}
+  \vfill
+\end{frame}
+
+\end{document}

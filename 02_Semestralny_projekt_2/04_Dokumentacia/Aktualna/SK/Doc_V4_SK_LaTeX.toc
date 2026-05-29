@@ -1,0 +1,29 @@
+\babel@toc {slovak}{}\relax 
+\contentsline {section}{\numberline {1}Prehľad projektu}{2}{section.1}%
+\contentsline {section}{\numberline {2}Systémové požiadavky}{2}{section.2}%
+\contentsline {section}{\numberline {3}Architektúra}{2}{section.3}%
+\contentsline {subsection}{\numberline {3.1}Schéma toku dát}{3}{subsection.3.1}%
+\contentsline {section}{\numberline {4}Popis modulov}{4}{section.4}%
+\contentsline {subsection}{\numberline {4.1}MigrationTool\_V4\_FULL}{4}{subsection.4.1}%
+\contentsline {subsection}{\numberline {4.2}modConfig}{5}{subsection.4.2}%
+\contentsline {subsection}{\numberline {4.3}modInit\_V4}{6}{subsection.4.3}%
+\contentsline {section}{\numberline {5}Konverzný konvejor}{6}{section.5}%
+\contentsline {section}{\numberline {6}Detekcia typu prvku}{7}{section.6}%
+\contentsline {section}{\numberline {7}Dedičnosť vlastností}{8}{section.7}%
+\contentsline {section}{\numberline {8}Konverzia prvkov}{8}{section.8}%
+\contentsline {subsection}{\numberline {8.1}Čiara / Lomená čiara}{8}{subsection.8.1}%
+\contentsline {subsection}{\numberline {8.2}Obdĺžnik}{8}{subsection.8.2}%
+\contentsline {subsection}{\numberline {8.3}Ovál / Elipsa}{9}{subsection.8.3}%
+\contentsline {subsection}{\numberline {8.4}Text / Hodnota}{9}{subsection.8.4}%
+\contentsline {subsection}{\numberline {8.5}Normalizácia farieb}{9}{subsection.8.5}%
+\contentsline {section}{\numberline {9}Referencia konfigurácie}{9}{section.9}%
+\contentsline {section}{\numberline {10}Výstupné súbory}{10}{section.10}%
+\contentsline {subsection}{\numberline {10.1}Výstupný adresár}{10}{subsection.10.1}%
+\contentsline {subsection}{\numberline {10.2}Súbor PDIX (\texttt {<meno>.pdix})}{10}{subsection.10.2}%
+\contentsline {subsection}{\numberline {10.3}Zošit-report (\texttt {<meno>\_Report.xlsx})}{10}{subsection.10.3}%
+\contentsline {section}{\numberline {11}Stavové kódy}{11}{section.11}%
+\contentsline {section}{\numberline {12}Referencia konštánt}{11}{section.12}%
+\contentsline {subsection}{\numberline {12.1}Plátno PI Vision}{11}{subsection.12.1}%
+\contentsline {subsection}{\numberline {12.2}Geometria ohraničujúceho obdĺžnika čiary}{11}{subsection.12.2}%
+\contentsline {subsection}{\numberline {12.3}Predvolené farby}{11}{subsection.12.3}%
+\contentsline {section}{\numberline {13}Známe obmedzenia}{12}{section.13}%

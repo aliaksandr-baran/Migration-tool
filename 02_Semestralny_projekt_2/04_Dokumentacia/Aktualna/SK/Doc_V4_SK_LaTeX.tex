@@ -1,0 +1,695 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[slovak]{babel}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc}
+
+\geometry{
+    top=2.5cm,
+    bottom=2.5cm,
+    left=2.5cm,
+    right=2.5cm
+}
+\setlength{\headheight}{14.5pt}
+
+% Farby
+\definecolor{codebackground}{RGB}{248,248,248}
+\definecolor{codekeyword}{RGB}{0,0,180}
+\definecolor{codecomment}{RGB}{60,120,60}
+
+% Macro for diacritics inside lstlisting (via escapeinside)
+\newcommand{\lstru}[1]{\texttt{#1}}
+
+% Štýl výpisov kódu
+\lstset{
+    backgroundcolor=\color{codebackground},
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{codekeyword}\bfseries,
+    commentstyle=\color{codecomment}\itshape,
+    breaklines=true,
+    frame=single,
+    rulecolor=\color{gray!40},
+    tabsize=4,
+    showstringspaces=false,
+    captionpos=b,
+    extendedchars=true,
+    escapeinside={(*@}{@*)}
+}
+
+% Štýl stránky
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{Migračný nástroj HTM $\rightarrow$ PDIX v4.3}
+\lhead{Technická dokumentácia}
+\cfoot{\thepage}
+
+% Formátovanie sekcií
+\titleformat{\section}{\large\bfseries}{}{0em}{\thesection\quad}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries}{}{0em}{\thesubsection\quad}
+
+% Nastavenie hyperref
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    pdftitle={Migracny nastroj HTM -> PDIX v4 - Technicka dokumentacia},
+    pdfauthor={Semestralny projekt LS2026}
+}
+
+% ============================================================
+\begin{document}
+% ============================================================
+
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\Huge\bfseries Migračný nástroj HTM $\rightarrow$ PDIX\par}
+    \vspace{0.5cm}
+    {\Large Technická dokumentácia --- Verzia 4.3\par}
+    \vspace{1.5cm}
+    {\large\textit{Konverzia operátorských obrazoviek Honeywell Experion DCS do PI Vision}\par}
+    \vspace{2cm}
+    \begin{tabular}{ll}
+        \textbf{Verzia:}   & 4.3 (konfigurácia v listoch zošita) \\[4pt]
+        \textbf{Platforma:}& Microsoft Excel / VBA \\[4pt]
+        \textbf{Dátum:}    & 2026-05-19 \\[4pt]
+        \textbf{Moduly:}   & MigrationTool\_V4\_FULL, modConfig, modInit\_V4 \\
+    \end{tabular}
+    \vfill
+    {\small Semestrálny projekt LS2026}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Prehľad projektu}
+% ============================================================
+
+\textbf{Migračný nástroj HTM $\rightarrow$ PDIX} je VBA makro zabudované v \texttt{Experion.xlsm}, ktoré automatizuje konverziu operátorských obrazoviek \textbf{Honeywell Experion DCS} do formátu \textbf{PI Vision}.
+
+\begin{longtable}{>{\bfseries}p{3.5cm}p{10cm}}
+\toprule
+Atribút & Hodnota \\
+\midrule
+\endhead
+Vstupný formát  & HTM súbor Honeywell (kódovanie CP1250) \\
+Výstupný formát & Súbor PI Vision \texttt{.pdix} (UTF-8 JSON) \\
+Auditný výstup  & \texttt{\_Report.xlsx} so 4 sledovacími listami \\
+Platforma       & Microsoft Excel + VBA (len Windows) \\
+Verzia          & 4.3 --- konfiguračné listy sú priamo v zošite-hostiteľovi \\
+\bottomrule
+\end{longtable}
+
+\subsection*{Pozadie a motivácia}
+
+Honeywell Experion ukladá operátorské obrazovky ako \texttt{.htm} súbory s proprietárnymi rozšíreniami CSS. Typ grafického prvku je zakódovaný tokenom \texttt{BEHAVIOR:} v atribúte \texttt{style}; vizuálne vlastnosti --- v atribúte \texttt{hdxproperties}. PI Vision očakáva súbory \texttt{.pdix} --- formát JSON s vlastným súradnicovým systémom a schémou symbolov. Ručná konverzia je nerealizovateľná pri desiatkach až stovkách obrazoviek s tisíckami prvkov.
+
+% ============================================================
+\section{Systémové požiadavky}
+% ============================================================
+
+\begin{longtable}{>{\bfseries}p{4.5cm}p{9cm}}
+\toprule
+Požiadavka & Podrobnosti \\
+\midrule
+\endhead
+Microsoft Excel    & 2013 a novší (32/64-bit), makrá povolené \\
+OS                 & Windows (potrebný COM komponent MSHTML) \\
+COM objekty        & \texttt{ADODB.Stream}, \texttt{Scripting.Dictionary}, \texttt{FSO} \\
+MSHTML             & COM trieda \texttt{htmlfile} (engine Internet Explorer) \\
+Zošit-hostiteľ    & \texttt{Experion.xlsm} s listami: \textbf{Inputs, Screens, Styles, HDX} \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Architektúra}
+% ============================================================
+
+Nástroj pozostáva z troch VBA modulov vnútri \texttt{Experion.xlsm}:
+
+\begin{lstlisting}[language={},caption={Štruktúra modulov}]
+Experion.xlsm
+|-- MigrationTool_V4_FULL   -- (*@\lstru{hlavn\'{y} konverzn\'{y} engine}@*)
+|-- modConfig               -- (*@\lstru{na\v{c}\'{i}tava\v{c} konfigur\'{a}cie}@*)
++-- modInit_V4              -- (*@\lstru{inicializ\'{a}cia a spr\'{a}va v\'{y}stupu}@*)
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\shorthandoff{"}
+\begin{tikzpicture}[
+    wb/.style={draw, rounded corners=4pt, fill=blue!15, font=\small\bfseries\ttfamily,
+               minimum width=5cm, minimum height=0.7cm},
+    mod/.style={draw, rounded corners=3pt, fill=gray!10, font=\small\ttfamily,
+                minimum width=4.5cm, minimum height=0.65cm},
+    lbl/.style={font=\small\itshape, text width=5.5cm, align=left},
+    arr/.style={->, >=Stealth, thick, gray}
+]
+\node[wb] (wb) {Experion.xlsm};
+\node[mod, below=0.7cm of wb] (m1) {MigrationTool\_V4\_FULL};
+\node[mod, below=0.4cm of m1] (m2) {modConfig};
+\node[mod, below=0.4cm of m2] (m3) {modInit\_V4};
+\node[lbl, right=0.6cm of m1] {hlavn\'{y} konverzn\'{y} engine};
+\node[lbl, right=0.6cm of m2] {na\v{c}\'{i}tava\v{c} konfigur\'{a}cie};
+\node[lbl, right=0.6cm of m3] {inicializ\'{a}cia a spr\'{a}va v\'{y}stupu};
+\coordinate (fork) at ($(m1.west) + (-0.8cm, 0)$);
+\coordinate (fm2)  at ($(m2.west) + (-0.8cm, 0)$);
+\coordinate (fm3)  at ($(m3.west) + (-0.8cm, 0)$);
+\draw[arr] (wb.south) -- ++(0,-0.25) -| (fork);
+\draw[arr] (fork) -- (m1.west);
+\draw[arr] (fork) -- (fm2) -- (m2.west);
+\draw[arr] (fork) -- (fm3) -- (m3.west);
+\end{tikzpicture}
+\shorthandon{"}
+\caption{Architekt\'{u}ra modulov \texttt{Experion.xlsm}}
+\label{fig:modules}
+\end{figure}
+
+\subsection{Schéma toku dát}
+
+\begin{lstlisting}[language={},caption={Konverzný konvejor}]
+HTM (*@\lstru{s\'{u}bor (k\'{o}dovanie CP1250)}@*)
+        |
+        v
+ReadHtmFile()          <- ADODB.Stream, charset=Windows-1250
+        |
+        +-> PreParseBehaviors()  <- BEHAVIOR: -> id->typ
+        |
+        v
+LoadHtmlDom()          <- MSHTML COM "htmlfile"
+        |
+        v
+ParseScreenDom()       <- sirka, vyska, farba pozadia
+CalculateScaleRatio()  <- scale = min(W_ratio, H_ratio)
+        |
+        v
+TraverseFromPage()     <- rekurzia od id="Page"
+        |
+    TraverseNode()     <- list / kontajner
+        |
+    +---+--------------------------+
+    v                             v
+ KONTAJNER                      LIST
+ -> dedicnost + rekurzia     ConvertLeaf()
+                                  |
+                     +-----------+-----------+
+                     v           v           v
+            ConvertLine()  ConvertRect()  ConvertText()
+                     |
+                     v
+            g_arrSymbols[]  <- (*@\lstru{akumul\'{a}tor}@*) JSON
+                     |
+                     v
+            BuildPdix() -> WritePdixFile()
+                     |
+                     v
+            Report.xlsx (Summary/Errors/Mapping/TreeView)
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\shorthandoff{"}
+\begin{tikzpicture}[
+    node distance=0.4cm and 2.0cm,
+    io/.style={draw, trapezium, trapezium left angle=70, trapezium right angle=110,
+               fill=green!12, font=\small\ttfamily, minimum width=4.4cm, minimum height=0.6cm},
+    proc/.style={draw, rounded corners=2pt, fill=blue!8, font=\small\ttfamily,
+                 minimum width=4.4cm, minimum height=0.62cm},
+    branch/.style={draw, rounded corners=2pt, fill=orange!12, font=\small\ttfamily,
+                   minimum width=3.2cm, minimum height=0.62cm},
+    lbl/.style={font=\footnotesize\itshape, text width=5cm, align=left, color=gray!70!black},
+    arr/.style={->, >=Stealth, semithick}
+]
+\node[io]   (inp)   {HTM s\'{u}bor (CP1250)};
+\node[proc, below=of inp]   (read)  {ReadHtmFile()};
+\node[proc, below=of read]  (pre)   {PreParseBehaviors()};
+\node[proc, below=of pre]   (load)  {LoadHtmlDom()};
+\node[proc, below=of load]  (parse) {ParseScreenDom()};
+\node[proc, below=of parse] (calc)  {CalculateScaleRatio()};
+\node[proc, below=of calc]  (tfp)   {TraverseFromPage()};
+\node[proc, below=of tfp]   (tn)    {TraverseNode()};
+\node[branch, below left=0.7cm and 1.4cm of tn]  (cont) {KONTAJNER};
+\node[branch, below right=0.7cm and 1.4cm of tn] (leaf) {LIST};
+\node[proc,   below=0.5cm of leaf] (cl)   {ConvertLeaf()};
+\node[proc,   below=0.4cm of cl]   (conv) {ConvertLine/Rect/Text()};
+\node[proc, below=2.5cm of tn]  (sym)   {g\_arrSymbols{[}{]}};
+\node[proc, below=of sym]       (build) {BuildPdix()};
+\node[proc, below=of build]     (write) {WritePdixFile()};
+\node[io,   below=of write]     (out)   {Report.xlsx};
+\node[lbl, right=0.4cm of read]  {ADODB.Stream, charset=Windows-1250};
+\node[lbl, right=0.4cm of pre]   {BEHAVIOR: id\,$\rightarrow$\,typ};
+\node[lbl, right=0.4cm of load]  {MSHTML COM \char34 htmlfile\char34};
+\node[lbl, right=0.4cm of parse] {\v{s}\'{i}rka, v\'{y}\v{s}ka, farba pozadia};
+\node[lbl, right=0.4cm of calc]  {scale\,=\,min(W\_ratio,\,H\_ratio)};
+\node[lbl, right=0.4cm of tfp]   {rekurzia od id=\char34 Page\char34};
+\node[lbl, below=0.05cm of cont, font=\footnotesize\itshape, color=gray!70!black]
+      {dedi\v{c}nos\v{t} + rekurzia};
+\node[lbl, right=0.3cm of sym]   {akumul\'{a}tor JSON};
+\draw[arr] (inp)   -- (read);
+\draw[arr] (read)  -- (pre);
+\draw[arr] (pre)   -- (load);
+\draw[arr] (load)  -- (parse);
+\draw[arr] (parse) -- (calc);
+\draw[arr] (calc)  -- (tfp);
+\draw[arr] (tfp)   -- (tn);
+\draw[arr] (tn.south) -- ++(0,-0.35) -| node[midway, above, font=\footnotesize\itshape]{kontajner} (cont.north);
+\draw[arr] (tn.south) -- ++(0,-0.35) -| node[midway, above, font=\footnotesize\itshape]{list} (leaf.north);
+\draw[arr] (leaf) -- (cl);
+\draw[arr] (cl)   -- (conv);
+\draw[arr] (conv.south) -- ++(0,-0.18) -| (sym.east);
+\draw[arr] (cont.south) to[out=270, in=180] (sym.west);
+\draw[arr] (sym)   -- (build);
+\draw[arr] (build) -- (write);
+\draw[arr] (write) -- (out);
+\end{tikzpicture}
+\shorthandon{"}
+\caption{Konverzn\'{y} konvejor}
+\label{fig:pipeline}
+\end{figure}
+
+% ============================================================
+\section{Popis modulov}
+% ============================================================
+
+\subsection{MigrationTool\_V4\_FULL}
+
+\textbf{Úloha:} Konverzný engine. Riadi 13-krokový konvejor.
+
+\subsubsection*{Kľúčové privátne procedúry}
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{3cm}>{\small}p{6.5cm}}
+\toprule
+Procedúra & Sekcia & Popis \\
+\midrule
+\endhead
+PreParseBehaviors() & Parsovanie DOM & Lineárne skenovanie HTML; extrahuje \texttt{id $\rightarrow$ typ} pred MSHTML \\
+LoadHtmlDom() & Parsovanie DOM & Vytvára COM objekt \texttt{htmlfile} \\
+ParseScreenDom() & Parsovanie DOM & Šírka, výška, farba pozadia \\
+CalculateScaleRatio() & Parsovanie DOM & $scale = \min(W_{PIV}/W_{HTM},\; H_{PIV}/H_{HTM})$ \\
+TraverseNode() & Prechádzanie & Rekurzívny prechod; list / kontajner \\
+MergeProperties() & Dedičnosť & Kopíruje slovník rodiča; akumuluje posuny \\
+DetectElementType() & Detekcia typu & 4-etapový konvejor \\
+ConvertLeaf() & Konverzia & Smeruje na konkrétny konvertor \\
+ConvertLineToSymbol() & Konverzia & Čiary a lomené čiary s ohraničujúcim obdĺžnikom \\
+ConvertRectToSymbol() & Konverzia & Obdĺžniky \\
+ConvertOvalToSymbol() & Konverzia & Deleguje na rect; mení typ v JSON \\
+ConvertTextToSymbol() & Konverzia & Text / hodnota s \texttt{innerText} \\
+BuildPdix() & Výstup & Zostavenie úplného PDIX JSON \\
+WriteUtf8() & Výstup & ADODB.Stream, UTF-8 bez BOM \\
+FlushTreeViewSheet() & Reportovanie & Hromadný zápis buffra TreeView \\
+WriteSummarySheet() & Reportovanie & Počítadlá a metadáta konfigurácie \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Stavové premenné modulu}
+
+\begin{longtable}{>{\ttfamily}p{4.2cm}>{\small}p{2.5cm}>{\small}p{7cm}}
+\toprule
+Premenná & Typ & Popis \\
+\midrule
+\endhead
+g\_dblScaleRatio     & Double       & Koeficient mierky HTM $\rightarrow$ PDIX \\
+g\_dictBehaviors     & Dictionary   & \texttt{lcase(id) $\rightarrow$ typ} z PreParse \\
+g\_arrSymbols()      & String array & Akumulované JSON fragmenty symbolov \\
+g\_lngSymIdx         & Long         & Ďalší voľný index \\
+g\_arrTreeRows()     & Variant 2D   & Buffer TreeView (17 stĺpcov/riadok) \\
+g\_arrMapRows()      & Variant 2D   & Buffer Mapping (9 stĺpcov/riadok) \\
+g\_lngStatMigrated   & Long         & Úspešne skonvertovaných listov \\
+g\_lngStatUnsupported& Long         & Listy s nerozpoznaným typom \\
+g\_lngStatErrors     & Long         & Listy s chybou VBA \\
+\bottomrule
+\end{longtable}
+
+% ------------------------------------------------------------
+\subsection{modConfig}
+% ------------------------------------------------------------
+
+\textbf{Úloha:} Načítava všetky parametre migrácie z listov zošita-hostiteľa.
+
+\subsubsection*{Načítavané listy}
+
+\begin{longtable}{>{\bfseries}p{2.2cm}>{\small}p{5.5cm}>{\small}p{5.5cm}}
+\toprule
+List & Stĺpce & Účel \\
+\midrule
+\endhead
+Inputs   & A = meno, B = hodnota & Kľúč-hodnota parametrov \\
+Screens  & A = id, B = SK, C = EN & Vyhľadávanie mena obrazovky \\
+Styles   & A = vlastnosť, B = predvol., C = ded. & Predvolené hodnoty CSS \\
+HDX      & A = vlastnosť, B = predvol., C = ded. & Predvolené hodnoty \texttt{hdxproperties} \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Kľúčové globálne premenné}
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{2.2cm}>{\small}p{6.5cm}}
+\toprule
+Premenná & Predvolená & Popis \\
+\midrule
+\endhead
+g\_dblFontSizeConv    & 0.386    & Mierka veľkosti písma HTM pt $\rightarrow$ PIV \\
+g\_strPIPrefix        & \textbackslash\textbackslash spi\_vds\textbackslash & UNC cesta servera PI \\
+g\_strUnitPrefixSK    & SFCC     & Slovenský prefix jednotky \\
+g\_strUnitPrefixEN    & BFCCU    & Anglický prefix jednotky \\
+g\_strDefaultLineColor& \#000000 & Predvolená farba čiary \\
+g\_dictScreensEN      & ---      & \texttt{lcase(id) $\rightarrow$ EN popis} \\
+\bottomrule
+\end{longtable}
+
+% ------------------------------------------------------------
+\subsection{modInit\_V4}
+% ------------------------------------------------------------
+
+\textbf{Úloha:} Správa životného cyklu Excel; vytvorenie výstupného adresára a zošita-reportu.
+
+\subsubsection*{Verejné konštanty}
+
+\begin{longtable}{>{\ttfamily}p{4cm}>{\ttfamily}p{3.5cm}p{6cm}}
+\toprule
+Konštanta & Hodnota & Popis \\
+\midrule
+\endhead
+STATUS\_MIGRATED    & "MIGRATED"    & List úspešne skonvertovaný \\
+STATUS\_CONTAINER   & "CONTAINER"   & Vnútorný uzol-kontajner \\
+STATUS\_UNSUPPORTED & "UNSUPPORTED" & Typ sa nezpracúva \\
+STATUS\_SKIPPED     & "SKIPPED"     & Konverzia vrátila prázdny reťazec \\
+STATUS\_ERROR       & "ERROR"       & Chyba VBA počas konverzie \\
+TV\_COLS            & 17            & Počet stĺpcov v liste TreeView \\
+MAP\_COLS           & 9             & Počet stĺpcov v Mapping/Errors \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Konverzný konvejor}
+% ============================================================
+
+\texttt{RunMigration()} vykonáva \textbf{13 sekvenčných krokov}:
+
+\begin{longtable}{>{\bfseries}p{0.8cm}>{\ttfamily\small}p{5cm}p{7.5cm}}
+\toprule
+Krok & Procedúra & Popis \\
+\midrule
+\endhead
+0   & InitGlobal            & Uložiť nastavenia Excel; spustiť časovač \\
+0b  & LoadConfig            & Načítať listy Inputs / Screens / Styles / HDX \\
+1   & PromptForHtmFile      & Dialóg výberu súboru \texttt{*.htm} \\
+2   & InitScreen            & Vytvoriť datovaný adresár; vytvoriť zošit-report \\
+3   & ReadHtmFile           & Načítať HTM ako CP1250 cez ADODB.Stream \\
+4   & PreParseBehaviors     & Extrahovať \texttt{id $\rightarrow$ typ} zo surového HTML \\
+5   & LoadHtmlDom           & Postaviť DOM MSHTML \\
+6   & ParseScreenDom +      & Rozmery plátna; koeficient mierky \\
+    & CalculateScaleRatio   & \\
+7   & Pridelenie bufferov   & 8192 symbolov, 16384 riadkov TreeView \\
+8   & TraverseFromPage      & Rekurzívny prechod DOM + konverzia \\
+9   & WritePdixFile         & Zostaviť a zapísať \texttt{.pdix} (UTF-8) \\
+10  & Flush*Sheet           & Hromadný zápis 3 bufferov na listy \\
+11  & Uvoľnenie DOM         & \texttt{Set objDoc = Nothing} \\
+12  & FinalizeReport        & Uložiť a zavrieť Report.xlsx \\
+13  & CleanupGlobal         & Obnoviť nastavenia Excel; zobraziť MsgBox \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Detekcia typu prvku}
+% ============================================================
+
+\texttt{DetectElementType()} používa \textbf{4-etapový záložný konvejor}:
+
+\begin{longtable}{>{\bfseries}p{1.2cm}p{4.5cm}p{4cm}p{4cm}}
+\toprule
+Etapa & Metóda & Podmienka & Príklad \\
+\midrule
+\endhead
+1 & Vyhľadávanie v \texttt{g\_dictBehaviors} & \texttt{id} v slovníku PreParse & \texttt{BEHAVIOR:\#sha\#rect)} $\rightarrow$ \texttt{rect} \\
+2 & Skenovanie \texttt{BEHAVIOR:} v style & Token v atribúte \texttt{style} & Zriedka v MSHTML \\
+3 & Heuristika prefixu \texttt{id}         & Zhoda so známym prefixom & \texttt{line\_045} $\rightarrow$ \texttt{line} \\
+4 & Počet tokenov bodov                    & \texttt{points:} v hdxproperties & 4 $\rightarrow$ line, $\geq$6 $\rightarrow$ polyline \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Mapa prefixov id (Etapa 3)}
+
+\begin{longtable}{>{\ttfamily}p{3cm}>{\ttfamily}p{3cm}}
+\toprule
+Prefix id & Zistený typ \\
+\midrule
+\endhead
+polyline & polyline \\
+line     & line \\
+rect     & rect \\
+oval     & oval \\
+text     & text \\
+value    & value \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Dedičnosť vlastností}
+% ============================================================
+
+\texttt{MergeProperties()} zostavuje slovník vlastností dieťaťa kopírovaním rodiča a prekrytím vlastných hodnôt dieťaťa:
+
+\begin{longtable}{p{5.5cm}>{\bfseries}p{2.5cm}p{5.5cm}}
+\toprule
+Vlastnosť & Pravidlo & Podrobnosti \\
+\midrule
+\endhead
+\texttt{rotation}                          & Akumulácia  & child $+$= parent \\
+\texttt{offset\_left}                      & Akumulácia  & child $+$= parent.left \\
+\texttt{offset\_top}                       & Akumulácia  & child $+$= parent.top \\
+\texttt{linecolor, linewidth, fillcolor}   & Kaskáda     & Prepíše len ak dieťa má nenulové/neprázdne \\
+\texttt{left, top, width, height}          & Vlastné     & Prepíše ak nenulové \\
+\texttt{id, type, text, dcs\_tag, points}  & Vlastné     & Prepíše ak neprázdny reťazec \\
+\bottomrule
+\end{longtable}
+
+\textit{Odôvodnenie: Poloha a rotácia sa akumulujú, pretože súradnice detí v HTM sú relatívne voči počiatku rodičovského kontajnera.}
+
+% ============================================================
+\section{Konverzia prvkov}
+% ============================================================
+
+\subsection{Čiara / Lomená čiara}
+
+\begin{enumerate}
+    \item Číta \texttt{points} z \texttt{hdxproperties}: tokeny oddelené medzerou $x_0\; y_0\; x_1\; y_1\; \ldots$
+    \item Overí: $\geq 4$ tokenov, párny počet.
+    \item Transformácia: $X_{PIV} = PIV\_LEFT + (offset\_left + left + px) \times scale$
+    \item Ohraničujúci obdĺžnik: $margin = LINE\_PERP\_BASE + (sw-1) \times LINE\_PERP\_INC$
+    \item Minimum: $LINE\_MIN\_BOX = 0.5$
+    \item 2 body $\rightarrow$ \texttt{"SymbolType":"line"} s poľom \texttt{Points[]}
+    \item $\geq 4$ body $\rightarrow$ \texttt{"SymbolType":"polyline"} s reťazcom bodov
+\end{enumerate}
+
+\subsection{Obdĺžnik}
+
+Číta \texttt{left, top, width, height} z inline style (pixely), aplikuje mierku. Nulová veľkosť $\rightarrow$ \textbf{SKIPPED}. Výstup \texttt{"SymbolType":"rectangle"}.
+
+\subsection{Ovál / Elipsa}
+
+Deleguje na konvertor obdĺžnika; nahrádza \texttt{"rectangle"} za \texttt{"ellipse"} vo výslednom JSON reťazci.
+
+\subsection{Text / Hodnota}
+
+Rovnaká geometria ako obdĺžnik; automatická veľkosť: šírka 50, výška 16 ak nula. Číta \texttt{innerText}, JSON-escapuje. Výstup \texttt{"SymbolType":"text"}.
+
+\subsection{Normalizácia farieb}
+
+\begin{longtable}{p{4cm}p{9cm}}
+\toprule
+Vstupný formát & Konverzia \\
+\midrule
+\endhead
+\texttt{rgba(r,g,b,a)}   & Bez zmeny \\
+\texttt{rgb(r,g,b)}      & Pridať \texttt{,1)} \\
+\texttt{\#RRGGBB}         & Hex $\rightarrow$ \texttt{rgba(R,G,B,1)} \\
+\texttt{\#RGB}            & Rozšíriť na 6 číslic, potom konvertovať \\
+Pomenovaná farba         & Tabuľka (12 záznamov) \\
+\texttt{transparent}     & Vráti \texttt{""} $\rightarrow$ použije predvolenú \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Referencia konfigurácie}
+% ============================================================
+
+Všetky parametre sa čítajú z listu \textbf{Inputs} zošita \texttt{Experion.xlsm}:
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{2cm}>{\small}p{7cm}}
+\toprule
+Kľúč v liste & Predvolená & Popis \\
+\midrule
+\endhead
+font size conv          & 0.386    & Mierka veľkosti písma \\
+font size conv new line & 4.1      & Ďalšia výška pre zalomenie riadku \\
+value space ratio       & 1.8888   & Násobiteľ šírky pre prvky hodnôt \\
+pi prefix               & \textbackslash\textbackslash spi\_vds\textbackslash & UNC prefix servera PI \\
+unit prefix             & SFCC     & Slovenský prefix jednotky \\
+unit prefix en          & BFCCU    & Anglický prefix jednotky \\
+line color def          & \#000000 & Záložná farba čiary \\
+oplolm                  & -6.9     & Predvolená dolná hranica OP \\
+ophilm                  & 106.9    & Predvolená horná hranica OP \\
+bar rng hi              & 100      & Predvolená horná hodnota rozsahu \\
+bar rng lo              & 0        & Predvolená dolná hodnota rozsahu \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Výstupné súbory}
+% ============================================================
+
+\subsection{Výstupný adresár}
+
+Vytvorený vedľa zdrojového HTM súboru:
+\begin{lstlisting}[language={}]
+<adrekar HTM>\Output_Migration_YYYY-MM-DD\
+\end{lstlisting}
+
+\subsection{Súbor PDIX (\texttt{<meno>.pdix})}
+
+\begin{itemize}
+    \item Kódovanie: \textbf{UTF-8 bez BOM}
+    \item Formát: JSON, platný importný súbor PI Vision
+    \item \texttt{Symbol0}: pozaďový obdĺžnik na počiatku plátna PIV
+    \item \texttt{Symbol1..N}: skonvertované grafické prvky
+    \item \texttt{Display.Name}: riešené cez \texttt{LookupScreenDescription()}: EN $\rightarrow$ SK $\rightarrow$ meno súboru
+    \item \texttt{Display.ParentId}: \texttt{4411} (reverse-engineered z referenčného displeja)
+\end{itemize}
+
+\subsection{Zošit-report (\texttt{<meno>\_Report.xlsx})}
+
+\begin{longtable}{>{\bfseries}p{2.5cm}>{\small}p{1cm}>{\small}p{9.5cm}}
+\toprule
+List & Stĺp & Účel \\
+\midrule
+\endhead
+Summary  & 2  & Metadáta behu, konfigurácia, súhrnné počítadlá \\
+Errors   & 9  & Len riadky ERROR, UNSUPPORTED, SKIPPED \\
+Mapping  & 9  & Každý spracovaný prvok so stavom konverzie \\
+TreeView & 17 & Celá hierarchia DOM s dedičnými hodnotami vlastností \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Stĺpce listov Mapping / Errors}
+
+\begin{longtable}{>{\bfseries}p{0.8cm}p{2.8cm}p{9.5cm}}
+\toprule
+Stĺ & Hlavička & Popis \\
+\midrule
+\endhead
+A & \texttt{HTM\_ID}     & Atribút \texttt{id} prvku z HTM súboru \\
+B & \texttt{Type}        & Zistený typ prvku \\
+C & \texttt{Role}        & \texttt{LEAF} alebo \texttt{CONTAINER} \\
+D & \texttt{Status}      & \texttt{MIGRATED / UNSUPPORTED / SKIPPED / ERROR} \\
+E & \texttt{PDIX\_Symbol}& Priradené meno symbolu (napr. \texttt{Symbol42}) \\
+F & \texttt{DCS\_Tag}    & PI tag z \texttt{hdxproperties} (s PI prefixom) \\
+G & \texttt{Source\_L}   & Vypočítaná absolútna súradnica Left \\
+H & \texttt{Source\_T}   & Vypočítaná absolútna súradnica Top \\
+I & \texttt{Notes}       & Dôvod preskočenia alebo chyby \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Stavové kódy}
+% ============================================================
+
+\begin{longtable}{>{\ttfamily}p{3cm}p{3cm}p{7.5cm}}
+\toprule
+Kód & Farba riadku & Význam \\
+\midrule
+\endhead
+MIGRATED    & Svetlozelená  & Prvok skonvertovaný; symbol zapísaný do PDIX \\
+CONTAINER   & Svetlomodrá   & Vnútorný uzol; len odovzdáva vlastnosti deťom \\
+UNSUPPORTED & Svetložltá    & Typ nie je spracovávaný žiadnym konvertorom \\
+SKIPPED     & Svetlooranžová & Konverzia vrátila prázdny reťazec \\
+ERROR       & Svetločervená  & Chyba VBA počas konverzie \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Referencia konštánt}
+% ============================================================
+
+\subsection{Plátno PI Vision}
+
+\begin{longtable}{>{\ttfamily}p{3.5cm}p{2.5cm}p{7.5cm}}
+\toprule
+Konštanta & Hodnota & Popis \\
+\midrule
+\endhead
+PIV\_LEFT        & 11.34   & Ľavý okraj plátna (PIV jednotky) \\
+PIV\_TOP         & 61.23   & Horný okraj plátna (PIV jednotky) \\
+PIV\_MAX\_WIDTH  & 1667.68 & Šírka displeja PI Vision \\
+PIV\_MAX\_HEIGHT & 708.66  & Výška displeja PI Vision \\
+PIV\_PARENT\_ID  & 4411    & ID rodičovského displeja v PI Vision \\
+\bottomrule
+\end{longtable}
+
+\subsection{Geometria ohraničujúceho obdĺžnika čiary}
+
+\begin{longtable}{>{\ttfamily}p{3.5cm}p{1.5cm}p{9cm}}
+\toprule
+Konštanta & Hodnota & Popis \\
+\midrule
+\endhead
+LINE\_PERP\_BASE  & 1.89 & Základný kolmý okraj pri strokeWidth = 1 \\
+LINE\_PERP\_INC   & 0.38 & Dodatočný okraj na každú jednotku strokeWidth nad 1 \\
+LINE\_ALONG\_BASE & 0.76 & Základný okraj pozdĺž osi \\
+LINE\_MIN\_BOX    & 0.5  & Minimálna veľkosť ohraničujúceho obdĺžnika \\
+\bottomrule
+\end{longtable}
+
+\subsection{Predvolené farby}
+
+\begin{longtable}{>{\ttfamily}p{4cm}>{\ttfamily}p{5cm}p{4.5cm}}
+\toprule
+Konštanta & Hodnota & Použije sa keď \\
+\midrule
+\endhead
+DEFAULT\_BG\_COLOR   & \#c0c0c0              & Farba pozadia plátna nenájdená \\
+DEFAULT\_LINE\_COLOR & rgba(0,0,0,1)         & Farba čiary nezadaná \\
+TRANSPARENT\_FILL   & rgba(255,255,255,0)   & Výplň nezadaná \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Známe obmedzenia}
+% ============================================================
+
+\begin{longtable}{p{4.5cm}p{9cm}}
+\toprule
+Problém & Podrobnosti \\
+\midrule
+\endhead
+Typy Valve / Indicator   & Detegované, ale konvertor nie je implementovaný; UNSUPPORTED \\
+Geometria rotácie        & Akumuluje sa správne, ale ohraničujúci obdĺžnik sa nerotuje; export 0.0 \\
+Presnosť veľkosti písma  & Fixná mierka 0.386; nemusí reprodukovať písma HTM presne \\
+Extrakcia DCS tagov      & Len PointName, PV, OP; ostatné dynamické väzby sa nemigrujú \\
+MSHTML COM (32-bit)      & Môže sa líšiť na 64-bitovom Excel \\
+Jeden súbor za beh       & Dávkové spracovanie nie je implementované \\
+Záložný CP1250           & FSO číta so systémovou lokálou; môže nesprávne čítať znaky s diakritikou \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\vspace{2cm}
+\begin{center}
+\rule{8cm}{0.4pt}\\[0.3cm]
+\textit{Koniec dokumentácie --- Migračný nástroj HTM $\rightarrow$ PDIX v4.3}
+\end{center}
+% ============================================================
+
+\end{document}

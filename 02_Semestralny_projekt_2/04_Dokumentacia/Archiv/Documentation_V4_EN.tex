@@ -1,0 +1,445 @@
+% ============================================================
+%  Migration Tool HTM -> PDIX (V4.3)
+%  Technical Documentation in English
+%  Compile: pdfLaTeX (Overleaf default), 2x for TOC
+% ============================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage{geometry}
+\geometry{top=2.2cm,bottom=2.4cm,left=2.4cm,right=2.4cm}
+
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black,
+            pdftitle={Migration Tool HTM -> PDIX (V4.3)},
+            pdfauthor={Migration Team}}
+\usepackage{fancyhdr}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable,listings}
+
+\definecolor{codebg}     {RGB}{245,245,245}
+\definecolor{codegreen}  {RGB}{  0,120,  0}
+\definecolor{codegray}   {RGB}{110,110,110}
+\definecolor{codeblue}   {RGB}{  0,  0,180}
+\definecolor{codepurple} {RGB}{128,  0,128}
+\definecolor{boxRed}     {RGB}{255,235,235}
+\definecolor{boxOrange}  {RGB}{255,245,225}
+\definecolor{boxBlue}    {RGB}{230,240,255}
+\definecolor{statMig}    {RGB}{220,245,220}
+\definecolor{statUns}    {RGB}{255,245,220}
+\definecolor{statSkp}    {RGB}{255,235,200}
+\definecolor{statErr}    {RGB}{255,220,220}
+
+\lstdefinestyle{vbastyle}{
+    language=[Visual]{Basic},
+    backgroundcolor=\color{codebg},
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\color{codeblue}\bfseries,
+    commentstyle=\color{codegreen}\itshape,
+    stringstyle=\color{codepurple},
+    numberstyle=\tiny\color{codegray},
+    numbers=left,numbersep=6pt,
+    frame=single,breaklines=true,
+    tabsize=4,showstringspaces=false,
+    morekeywords={Sub,Function,End,Dim,As,String,Double,Integer,Long,
+                  Boolean,Object,Set,Nothing,Private,Public,ByVal,
+                  ByRef,Optional,If,Then,ElseIf,Else,For,Each,Next,
+                  Do,While,Loop,Exit,Select,Case,GoTo,On,Error,
+                  Resume,ReDim,Preserve,With,New,True,False,Variant,
+                  Worksheet,Workbook,ThisWorkbook,Range,Workbooks}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Migration Tool HTM $\rightarrow$ PDIX (V4.3)}
+\fancyhead[R]{\small \thepage}
+\fancyfoot[C]{\small Technical Documentation $\cdot$ 2026}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\title{\textbf{Migration Tool HTM $\rightarrow$ PDIX} \\[0.3em]
+       \large Honeywell Experion DCS Screens to PI Vision Conversion \\[0.2em]
+       \large \textcolor{codeblue}{\textbf{Version 4.3 -- Sheets-in-Self}}}
+\author{Migration Team}
+\date{May 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\vspace{1em}
+\begin{tcolorbox}[colback=boxBlue,colframe=blue!50!black,
+                  title=\textbf{What's new in V4.3}]
+\textbf{V4.2} read configuration from an external \texttt{Experion.xlsx}.
+\textbf{V4.3} the code now \emph{lives inside Experion.xlsm} and reads
+all parameters from its own sheets:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \texttt{Inputs}  -- scalar parameters (font, prefixes, defaults)
+  \item \texttt{Screens} -- ID $\rightarrow$ Slovak / English description mapping
+  \item \texttt{Styles}  -- CSS property defaults + inheritance flags
+  \item \texttt{HDX}     -- hdxproperties defaults + inheritance flags
+\end{itemize}
+The PDIX file now receives \textbf{its display name from the English
+description} in the \texttt{Screens} sheet (e.g.\ \emph{``FCC - 13R103
+AND 13R101''} instead of the bare \texttt{FCC3112}).
+\end{tcolorbox}
+
+\vspace{0.5em}
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Overview}
+% ============================================================
+
+The whole tool runs as \textbf{a macro inside the Experion.xlsm workbook}:
+
+\begin{center}
+\begin{tikzpicture}[
+    node distance=10mm and 14mm,
+    box/.style={draw, rounded corners=2pt, minimum width=32mm,
+                minimum height=10mm, font=\footnotesize, align=center},
+    self/.style={fill=purple!15},
+    inp/.style={fill=blue!10},
+    output/.style={fill=green!15},
+    arr/.style={-Stealth, thick}
+]
+\node[box, self]                  (xlsm)  {Experion.xlsm \\ \scriptsize{(VBA + Inputs/Screens/Styles/HDX)}};
+\node[box, inp, right=of xlsm]    (htm)   {FCC3112.htm};
+\node[box, output, right=of htm,yshift=10mm]   (pdix)  {FCC3112.pdix};
+\node[box, output, right=of htm,yshift=-10mm]  (xlsx)  {FCC3112\_Report.xlsx};
+
+\node[draw, dashed, rounded corners, fit=(pdix)(xlsx),
+      label=above:{\footnotesize \texttt{Output\_Migration\_2026-05-07\textbackslash}}] {};
+
+\draw[arr] (htm)  -- (pdix);
+\draw[arr] (htm)  -- (xlsx);
+\draw[arr] (xlsm) -- (htm);
+\end{tikzpicture}
+\end{center}
+
+\textbf{No external configuration file} is opened. Everything the tool
+needs is contained in itself.
+
+% ============================================================
+\section{Architecture: three modules in Experion.xlsm}
+% ============================================================
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lXl@{}}
+\toprule
+\textbf{Module} & \textbf{Role} & \textbf{Lines} \\ \midrule
+\texttt{modConfig.bas}             & Reads Inputs / Screens / Styles / HDX from ThisWorkbook & ~430 \\
+\texttt{modInit\_V4.bas}           & Creates output folder and Report .xlsx workbook & ~360 \\
+\texttt{MigrationTool\_V4\_FULL.bas} & DOM walk, conversion, tracking & ~1900 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% ============================================================
+\section{Configuration Sheets}
+% ============================================================
+
+\subsection{Inputs (scalar parameters)}
+
+Layout: \texttt{col A} = name, \texttt{col B} = value.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+\textbf{Row} & \textbf{Value} & \textbf{Global variable} \\ \midrule
+\texttt{Font size conv}       & 0.386 & \texttt{g\_dblFontSizeConv} \\
+\texttt{Font size conv new line} & 4.1 & \texttt{g\_dblFontSizeNewLine} \\
+\texttt{Value space ratio}    & 1.888 & \texttt{g\_dblValueSpaceRatio} \\
+\texttt{PI preffix}           & \texttt{\textbackslash\textbackslash spi\_vds\textbackslash} & \texttt{g\_strPIPrefix} \\
+\texttt{Unit prefix}          & SFCC  & \texttt{g\_strUnitPrefixSK} \\
+\texttt{Unit prefix EN}       & BFCCU & \texttt{g\_strUnitPrefixEN} \\
+\texttt{Line polyg line col def} & \#000000 & \texttt{g\_strDefaultLineColor} \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Screens (ID $\rightarrow$ description)}
+
+Layout: \texttt{col A} = id, \texttt{col B} = SK description, \texttt{col C} = EN description.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Screens} & \textbf{Description SK} & \textbf{Description EN} \\ \midrule
+FCC3112 & FCC - 13R103 A 13R101            & FCC - 13R103 AND 13R101 \\
+FCC3402 & FCC - TEPELNE CERPADLO 13K401   & FCC - 13K401 HEAT PUMP \\
+ALK5101 & ALK - SEKCIA NASTREKU             & ALK - FEED SECTION \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Usage.} \texttt{BuildPdix()} calls
+\texttt{LookupScreenDescription(strBaseName)}, which first searches the
+English description, falls back to the Slovak description if empty,
+and finally returns the bare ID. The result lands in the JSON field
+\texttt{Display.Name} -- in PI Vision the display is named after its
+description, not after its obscure number.
+
+\subsection{Styles (CSS properties)}
+
+Layout: \texttt{col A} = name, \texttt{col B} = default,
+\texttt{col C} = ``x'' if inherits from parent.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Styles} & \textbf{Default} & \textbf{Inherit} & \textbf{Inherit possible} \\ \midrule
+HEIGHT       & 0          & x  & x \\
+LEFT         & 0          & x  & x \\
+TOP          & 0          & x  & x \\
+COLOR        & something  &    & x \\
+FONT-FAMILY  & something  &    & x \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Loaded into two dictionaries:
+\begin{lstlisting}[style=vbastyle]
+Public g_dictStyleDefault  As Object  ' lcase("HEIGHT") -> "0"
+Public g_dictStyleInherit  As Object  ' lcase("HEIGHT") -> True
+\end{lstlisting}
+
+\subsection{HDX (hdxproperties)}
+
+Same layout as Styles. \texttt{LineColor} has default \texttt{rgb(0,0,0)},
+which the module \emph{automatically uses} instead of the hardcoded
+\texttt{\#000000}.
+
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{HDX prop} & \textbf{Default} & \textbf{Inherit} & \textbf{Inherit possible} \\ \midrule
+FillColor   & something      &    & x \\
+LineColor   & rgb(0,0,0)     &    & x \\
+LineWidth   & 0              &    & x \\
+Width       & 0              & x  & x \\
+Height      & 0              & x  & x \\
+Rotation    & 0              &    & x \\
+PointName   & something      & x  & x \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{CSS}
+
+Currently empty placeholder. The module ignores it.
+
+% ============================================================
+\section{LoadConfig: read flow}
+% ============================================================
+
+\begin{lstlisting}[style=vbastyle, caption={Main LoadConfig procedure}]
+Public Sub LoadConfig()
+    Dim wb As Workbook
+    SetDefaults                              ' all globals -> safe values
+    Set wb = ThisWorkbook                    ' THIS Experion.xlsm
+
+    If SheetExists(wb, "Inputs")  Then ReadInputsSheet  wb.Worksheets("Inputs")
+    If SheetExists(wb, "Screens") Then ReadScreensSheet wb.Worksheets("Screens")
+    If SheetExists(wb, "Styles")  Then ReadPropSheet    wb.Worksheets("Styles"),  _
+                                          g_dictStyleDefault, g_dictStyleInherit
+    If SheetExists(wb, "HDX")     Then ReadPropSheet    wb.Worksheets("HDX"),     _
+                                          g_dictHdxDefault,   g_dictHdxInherit
+
+    ' If HDX has rgb(...) for LineColor, override default
+    If g_dictHdxDefault.Exists("linecolor") Then ...
+End Sub
+\end{lstlisting}
+
+\textbf{Robustness.} Each sheet is independent. A missing sheet means
+that category falls back to built-in defaults -- the migration still
+runs.
+
+% ============================================================
+\section{Output File Structure}
+% ============================================================
+
+For HTM \texttt{C:\textbackslash Screens\textbackslash FCC3112.htm}:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Path} & \textbf{Content} \\ \midrule
+\texttt{C:\textbackslash Screens\textbackslash} &
+  source HTM stays untouched \\
+\addlinespace
+\texttt{...\textbackslash Output\_Migration\_2026-05-07\textbackslash}
+  & Dated output folder (created automatically) \\
+\addlinespace
+\hspace{1em}\texttt{FCC3112.pdix} &
+  UTF-8 JSON for PI Vision import (Name from Screens sheet) \\
+\addlinespace
+\hspace{1em}\texttt{FCC3112\_Report.xlsx} &
+  Audit report with four sheets \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Where does Experion.xlsm live?} Anywhere. The script opens the
+HTM file the user picks via the file dialog and saves outputs next to
+that HTM. \texttt{Experion.xlsm} just acts as a code and configuration
+container.
+
+% ============================================================
+\section{Tracking Sheets}
+% ============================================================
+
+In \texttt{<base>\_Report.xlsx} four sheets are generated:
+
+\subsection{Summary (front-page view)}
+
+Three blocks:
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Paths:} HTM, output folder, pdix, report, runtime
+  \item \textbf{Configuration:} path to \texttt{Experion.xlsm}, loaded
+        Inputs, \textbf{Styles loaded} (count), \textbf{HDX properties
+        loaded}, \textbf{Screens dictionary} (record count)
+  \item \textbf{Statistics:} MIGRATED / UNSUPPORTED / SKIPPED / ERROR
+        counts plus percentage rate
+\end{enumerate}
+
+\subsection{Errors / Mapping / TreeView}
+
+Unchanged from V4.2.
+
+% ============================================================
+\section{Error Handling Logic}
+% ============================================================
+
+\textbf{Mapping engine} in \texttt{ConvertLeaf()} assigns each leaf
+node one of four states:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+\textbf{Status} & \textbf{Origin} & \textbf{Meaning} \\ \midrule
+\cellcolor{statMig}\texttt{MIGRATED} &
+  Conversion succeeded. & Element is in the PDIX. \\
+\addlinespace
+\cellcolor{statUns}\texttt{UNSUPPORTED} &
+  \texttt{Select Case Else}. & Type not in the dispatcher. \\
+\addlinespace
+\cellcolor{statSkp}\texttt{SKIPPED} &
+  Conversion returned empty string. & Validation failed. \\
+\addlinespace
+\cellcolor{statErr}\texttt{ERROR} &
+  \texttt{HandleError:} & VBA exception caught. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Mirror logic.} In \texttt{LogMapping()} every row is written to
+the Mapping buffer. If the status is one of the problem statuses
+(ERROR, UNSUPPORTED, SKIPPED), \textbf{the same row is also copied to
+the Errors buffer}. Errors is therefore just a subset of Mapping
+containing problem cases.
+
+% ============================================================
+\section{Traps and Solutions}
+% ============================================================
+
+All critical traps from V4.0--V4.2 still apply:
+
+\begin{enumerate}[leftmargin=*,itemsep=2pt]
+  \item MSHTML strips BEHAVIOR $\rightarrow$ \texttt{PreParseBehaviors()}
+  \item \texttt{offsetLeft} causes layout reflow $\rightarrow$ \texttt{ParseStylePx()}
+  \item \texttt{ReDim Preserve} fails on 2D arrays $\rightarrow$ pre-allocate 16384 rows
+  \item VBA limit of 25 line continuations $\rightarrow$ chunk long assignments
+  \item Slovak locale uses comma decimal separator $\rightarrow$ \texttt{FmtDbl()}
+  \item Premature DOM release $\rightarrow$ \texttt{Set Nothing} only AFTER all writes
+  \item Line bounding box is not the CSS dimension $\rightarrow$ extents + margin
+\end{enumerate}
+
+\textbf{New in V4.3:} a missing configuration sheet is not fatal --
+the module uses built-in defaults and only displays a warning
+\texttt{MsgBox}. The migration continues.
+
+% ============================================================
+\section{Installation}
+% ============================================================
+
+\textbf{Requirements:} Windows 10/11, Excel 2016+, MSHTML, ADODB.
+
+\subsection{Procedure}
+
+\begin{enumerate}[leftmargin=*]
+  \item Open \texttt{Experion.xlsx} in Excel.
+  \item \texttt{File $\rightarrow$ Save As $\rightarrow$ Excel
+        Macro-Enabled Workbook (.xlsm)}. \texttt{Experion.xlsm} is created.
+  \item \texttt{Alt+F11} -- VBA editor.
+  \item For each of the three \texttt{.bas} files:
+    \begin{itemize}[leftmargin=*]
+      \item \texttt{Insert $\rightarrow$ Module}
+      \item Copy the entire content of the \texttt{.bas} file and paste
+            into the module window.
+    \end{itemize}
+  \item Three modules result: \texttt{modConfig}, \texttt{modInit\_V4},
+        \texttt{MigrationTool\_V4\_FULL}.
+  \item Save \texttt{Experion.xlsm}.
+\end{enumerate}
+
+No additional file needs to be copied. Configuration, code and
+documentation are all in one workbook.
+
+\subsection{Running}
+
+\begin{enumerate}[leftmargin=*]
+  \item \texttt{Alt+F8} $\rightarrow$ \texttt{RunMigration} $\rightarrow$ \texttt{Run}.
+  \item Pick the \texttt{.htm} file.
+  \item Wait for the status bar.
+  \item A MsgBox shows the paths to the \texttt{.pdix} and \texttt{.xlsx} report.
+\end{enumerate}
+
+% ============================================================
+\section{Roadmap}
+% ============================================================
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}llX@{}}
+\toprule
+\textbf{Version} & \textbf{Status} & \textbf{Feature} \\ \midrule
+V4.0 & Done    & Recursion + inheritance \\
+V4.1 & Done    & Tracking sheets \\
+V4.2 & Done    & External Experion.xlsx + dated folder \\
+V4.3 & \textbf{Done} & \textbf{Sheets-in-self + Screens lookup} \\
+V4.4 & Plan    & Data-driven inheritance (read HDX/Styles inherit flags) \\
+V4.5 & Plan    & Symbol mapping (SK $\rightarrow$ EN unit prefix translation) \\
+V5.0 & Roadmap & MultiState binding generated automatically \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\vspace{1em}
+\begin{tcolorbox}[colback=boxBlue,colframe=blue!50!black,
+                  title=\textbf{Most important difference vs V4.2}]
+V4.2 opened an external \texttt{Experion.xlsx}, which meant that the
+\texttt{.xlsm} container holding the code had to be in the same folder
+as that \texttt{.xlsx}. V4.3 \textbf{uses no external file at all} --
+code and data live in a single \texttt{Experion.xlsm}. Additionally,
+the English description from the \texttt{Screens} sheet is now
+automatically used as the PDIX display name.
+\end{tcolorbox}
+
+\end{document}

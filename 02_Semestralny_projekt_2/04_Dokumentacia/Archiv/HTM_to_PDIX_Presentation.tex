@@ -1,0 +1,849 @@
+% !TEX program = xelatex
+\documentclass[aspectratio=169, 14pt]{beamer}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{tikz}
+\usepackage{xcolor}
+\usepackage{textcomp}
+\usepackage{amssymb}
+
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, calc}
+
+% ─── Colours (matching PPTX palette) ──────────────────────────────────────
+\definecolor{ink}{HTML}{0A1929}
+\definecolor{inkSoft}{HTML}{132F4C}
+\definecolor{paper}{HTML}{FAFAF9}
+\definecolor{teal}{HTML}{0D9488}
+\definecolor{tealD}{HTML}{0F766E}
+\definecolor{tealL}{HTML}{CCFBF1}
+\definecolor{amber}{HTML}{F59E0B}
+\definecolor{amberD}{HTML}{D97706}
+\definecolor{amberL}{HTML}{FEF3C7}
+\definecolor{red}{HTML}{DC2626}
+\definecolor{redL}{HTML}{FEE2E2}
+\definecolor{green}{HTML}{059669}
+\definecolor{greenL}{HTML}{D1FAE5}
+\definecolor{blue}{HTML}{2563EB}
+\definecolor{blueL}{HTML}{DBEAFE}
+\definecolor{purple}{HTML}{7C3AED}
+\definecolor{purpleL}{HTML}{EDE9FE}
+\definecolor{slate}{HTML}{64748B}
+\definecolor{slateL}{HTML}{CBD5E1}
+\definecolor{slateXL}{HTML}{E2E8F0}
+
+% ─── Theme ────────────────────────────────────────────────────────────────
+\usetheme{default}
+\setbeamercolor{background canvas}{bg=paper}
+\setbeamercolor{normal text}{fg=ink}
+\setbeamercolor{frametitle}{fg=ink, bg=paper}
+\setbeamercolor{title}{fg=white, bg=ink}
+\setbeamercolor{subtitle}{fg=slateL}
+\setbeamercolor{author}{fg=slateL}
+\setbeamercolor{date}{fg=slate}
+\setbeamercolor{structure}{fg=teal}
+\setbeamercolor{section in toc}{fg=ink}
+\setbeamercolor{block title}{fg=white, bg=teal}
+\setbeamercolor{block body}{bg=tealL}
+\setbeamercolor{block title alerted}{fg=white, bg=red}
+\setbeamercolor{block body alerted}{bg=redL}
+\setbeamercolor{block title example}{fg=white, bg=green}
+\setbeamercolor{block body example}{bg=greenL}
+\setbeamercolor{item}{fg=teal}
+
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}{%
+  \hfill\footnotesize\textcolor{slate}{HTM $\to$ PDIX\enspace$\cdot$\enspace Refinery Automation\hspace{1.5em}\insertframenumber\hspace{0.6em}}%
+  \vspace{3pt}%
+}
+\setbeamertemplate{itemize item}{\color{teal}\raisebox{0.2ex}{\tiny$\blacksquare$}}
+\setbeamertemplate{itemize subitem}{\color{amber}\raisebox{0.15ex}{\scriptsize$\triangleright$}}
+
+% ─── Code listing style ──────────────────────────────────────────────────
+\lstdefinestyle{htmcode}{
+  basicstyle=\ttfamily\scriptsize,
+  backgroundcolor=\color{ink},
+  rulecolor=\color{ink},
+  keywordstyle=\color{tealL},
+  stringstyle=\color{greenL},
+  commentstyle=\color{slate}\itshape,
+  frame=single,
+  framerule=0pt,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  columns=fullflexible,
+  breaklines=true,
+  showstringspaces=false,
+  literate={←}{$\leftarrow$}1,
+}
+\lstdefinestyle{jsoncode}{
+  basicstyle=\ttfamily\scriptsize,
+  backgroundcolor=\color{ink},
+  rulecolor=\color{ink},
+  keywordstyle=\color{tealL},
+  stringstyle=\color{greenL},
+  commentstyle=\color{slate}\itshape,
+  frame=single,
+  framerule=0pt,
+  xleftmargin=6pt,
+  xrightmargin=6pt,
+  columns=fullflexible,
+  breaklines=true,
+  showstringspaces=false,
+}
+
+% ─── Macros ───────────────────────────────────────────────────────────────
+\newcommand{\sectionframe}[3]{%
+  {
+    \setbeamercolor{background canvas}{bg=ink}
+    \begin{frame}[plain]
+      \vfill
+      \begin{center}
+        {\fontsize{120}{130}\selectfont\bfseries\textcolor{tealD}{#1}}\\[18pt]
+        {\small\bfseries\textcolor{amber}{CHAPTER #1}}\\[6pt]
+        {\fontsize{32}{38}\selectfont\bfseries\textcolor{white}{#2}}\\[12pt]
+        {\normalsize\itshape\textcolor{slateL}{#3}}
+      \end{center}
+      \vfill
+    \end{frame}
+  }
+}
+
+\newcommand{\techframe}[4]{%
+  \begin{frame}
+    \frametitle{{\small\textcolor{amber}{\bfseries #1/6}}\quad #2}
+    \framesubtitle{\textit{#3}}
+    #4
+  \end{frame}
+}
+
+\newcommand{\kpibox}[3]{%
+  \begin{minipage}[t]{0.22\textwidth}\centering
+    {\fontsize{28}{32}\selectfont\bfseries\textcolor{#3}{#1}}\\[4pt]
+    {\scriptsize\textcolor{slate}{#2}}
+  \end{minipage}%
+}
+
+% ─── Metadata ─────────────────────────────────────────────────────────────
+\title{From Honeywell DCS\\to PI Vision}
+\subtitle{Automated migration of operator screens}
+\author{Ale\v{s}\enspace$\cdot$\enspace Refinery Automation Engineering}
+\date{Semestral Project LS 2026}
+
+% ═════════════════════════════════════════════════════════════════════════
+\begin{document}
+
+% ── SLIDE 1: TITLE ───────────────────────────────────────────────────────
+{
+\setbeamercolor{background canvas}{bg=ink}
+\begin{frame}[plain]
+  \vspace{16pt}
+  {\small\bfseries\textcolor{amber}{SEMESTRAL PROJECT\enspace$\cdot$\enspace LS 2026}}\\[14pt]
+  {\fontsize{36}{42}\selectfont\bfseries\textcolor{white}{From Honeywell DCS}}\\[2pt]
+  {\fontsize{36}{42}\selectfont\bfseries\textcolor{teal}{to PI Vision}}\\[10pt]
+  {\normalsize\itshape\textcolor{slateL}{Automated migration of operator screens}}\\
+  \vfill
+  {\small\textcolor{slateL}{Ale\v{s}\enspace$\cdot$\enspace Refinery Automation Engineering}}
+\end{frame}
+}
+
+% ── SLIDE 2: HOOK ────────────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{What does it take to migrate a refinery?}
+  \framesubtitle{Each DCS operator screen is a complex, deeply nested HTML document}
+  \vspace{6pt}
+  \begin{center}
+    \kpibox{939}{max DOM nodes per screen}{red}\hfill
+    \kpibox{689}{KB per HTM file}{amber}\hfill
+    \kpibox{8}{nesting levels of DIV nodes}{purple}
+  \end{center}
+  \vspace{12pt}
+  \begin{itemize}
+    \item Every screen must be converted from Honeywell HTM to PI Vision PDIX format
+    \item Manual conversion is slow, error-prone, and does not scale
+    \item An automated tool can eliminate repetitive work and guarantee consistency
+  \end{itemize}
+\end{frame}
+
+% ══════════════════════════════════════════════════════════════════════════
+\sectionframe{01}{The Problem}{Operator screens locked in a legacy system.}
+
+% ── SLIDE 4: FORMAT GAP ──────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{Two formats, zero compatibility}
+  \framesubtitle{HTM and PDIX speak different languages --- no direct import path exists}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \begin{block}{\centering HTM\enspace$\cdot$\enspace Honeywell DCS}
+        \small
+        \begin{tabular}{@{}ll@{}}
+          Encoding       & CP-1250 (Slovak) \\
+          Layout         & CSS absolute (px) \\
+          Element types  & BEHAVIOR token \\
+          Properties     & hdxproperties attr \\
+          Colours        & 6 different formats \\
+          Data binding   & Honeywell tag names \\
+        \end{tabular}
+      \end{block}
+    \end{column}
+    \begin{column}{0.05\textwidth}
+      \centering\vspace{24pt}
+      {\Large\textcolor{red}{\bfseries ?}}\\[4pt]
+      {\Large$\Rightarrow$}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \begin{exampleblock}{\centering PDIX\enspace$\cdot$\enspace PI Vision}
+        \small
+        \begin{tabular}{@{}ll@{}}
+          Encoding       & UTF-8 \\
+          Layout         & Canvas coords (float) \\
+          Element types  & SymbolType JSON field \\
+          Properties     & Configuration object \\
+          Colours        & rgba(r,g,b,a) only \\
+          Data binding   & PI tag paths \\
+        \end{tabular}
+      \end{exampleblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── SLIDE 5: MANUAL PITFALLS ─────────────────────────────────────────────
+\begin{frame}
+  \frametitle{Three guaranteed mistakes}
+  \framesubtitle{Every manual conversion produces the same errors}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.31\textwidth}
+      \begin{alertedblock}{\centering 01 --- Wrong coordinates}
+        \small Off by pixels or unit conversions. Errors accumulate; the layout drifts.
+      \end{alertedblock}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=amber}
+      \setbeamercolor{block body}{bg=amberL}
+      \begin{block}{\centering 02 --- Wrong colours}
+        \small DCS alarm-state colours misread. Operators lose critical visual cues.
+      \end{block}
+    \end{column}
+    \begin{column}{0.31\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=purple}
+      \setbeamercolor{block body}{bg=purpleL}
+      \begin{block}{\centering 03 --- Missing PI tags}
+        \small Tag bindings forgotten or mistyped. Indicators show nothing at runtime.
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── SLIDE 6: HTM ANATOMY ─────────────────────────────────────────────────
+\begin{frame}[fragile]
+  \frametitle{What hides inside one HTM file?}
+  \framesubtitle{A single screen is up to 939 nested DIV nodes}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.38\textwidth}
+      \small
+      \texttt{\bfseries FCC3112.htm}\\[6pt]
+      \begin{tabular}{@{}lr@{}}
+        \toprule
+        File size    & 689 KB \\
+        DIV nodes    & 939 \\
+        Max nesting  & 8 levels \\
+        Encoding     & CP-1250 \\
+        Element type & CSS BEHAVIOR \\
+        \bottomrule
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \begin{lstlisting}[style=htmcode, basicstyle=\ttfamily\fontsize{6.5}{8}\selectfont\color{slateL}]
+<DIV id="line_001"
+ style="
+   BEHAVIOR:url(#HDXVectorFactory#line);
+   position:absolute;
+   left:120px; top:50px;
+   width:80px; height:40px;">
+  <DIV id="sub_002"
+   hdxproperties="
+     linecolor:rgb(128,0,0);
+     linewidth:2;
+     points:0 0 80 40">
+  </DIV>
+</DIV>
+      \end{lstlisting}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ══════════════════════════════════════════════════════════════════════════
+\sectionframe{02}{The Screens}{What we are migrating --- real refinery operator displays.}
+
+% ── SLIDE 8: REAL SCREEN ─────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{A real screen: FCC 13R103 / 13R101}
+  \framesubtitle{Honeywell DCS\enspace$\cdot$\enspace 568 symbols\enspace$\cdot$\enspace 939 DOM nodes\enspace$\cdot$\enspace 689 KB}
+  \vspace{4pt}
+  \begin{center}
+    % Uncomment and adjust path if image is available at compile time:
+    % \includegraphics[width=0.92\textwidth]{01_Vstupy/FCC3112/FCC3112.png}
+    \fcolorbox{slate}{slateXL}{\parbox{0.88\textwidth}{\centering\vspace{40pt}%
+      \textcolor{slate}{\textit{[FCC3112.png --- operator screen image]}}%
+      \vspace{40pt}}}
+  \end{center}
+\end{frame}
+
+% ── SLIDE 9: ELEMENT BREAKDOWN ───────────────────────────────────────────
+\begin{frame}
+  \frametitle{568 elements --- at a glance}
+  \framesubtitle{Most of the screen is text + values; vessel shapes (polygons) are the visual challenge}
+  \vspace{4pt}
+  \begin{center}
+    \kpibox{568}{symbols total}{ink}\hfill
+    \kpibox{188}{static text}{blue}\hfill
+    \kpibox{115}{live values}{green}\hfill
+    \kpibox{104}{polygons (vessels)}{amber}
+  \end{center}
+  \vspace{10pt}
+  \small
+  \begin{tabular}{@{}lrl@{}}
+    \toprule
+    \textbf{Type} & \textbf{Count} & \textbf{Bar} \\
+    \midrule
+    statictext & 188 & \textcolor{blue}{\rule{56mm}{5pt}} \\
+    value      & 115 & \textcolor{green}{\rule{34mm}{5pt}} \\
+    polygon    & 104 & \textcolor{amber}{\rule{31mm}{5pt}} \\
+    line       &  85 & \textcolor{purple}{\rule{25mm}{5pt}} \\
+    polyline   &  45 & \textcolor{tealD}{\rule{13mm}{5pt}} \\
+    rectangle  &  23 & \textcolor{red}{\rule{7mm}{5pt}} \\
+    other      &   8 & \textcolor{slate}{\rule{2mm}{5pt}} \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+% ── SLIDE 10: TWO SCREENS COMPARED ───────────────────────────────────────
+\begin{frame}
+  \frametitle{Two real screens, same FCC unit}
+  \framesubtitle{Both screens drawn with the same primitives --- counts differ by section}
+  \vspace{4pt}
+  \centering\small
+  \begin{tabular}{@{}l cc@{}}
+    \toprule
+    \textbf{Metric} & \textbf{\textcolor{blue}{FCC3112}} & \textbf{\textcolor{tealD}{FCC3201}} \\
+    \midrule
+    HTM size        & 689 KB & 387 KB \\
+    DOM nodes       & 939    & 533 \\
+    statictext      & 188    & 98 \\
+    value           & 115    & 50 \\
+    polygon         & 104    & 56 \\
+    line            & 85     & 47 \\
+    polyline        & 45     & 33 \\
+    PI calculations & 7      & 0 \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+% ══════════════════════════════════════════════════════════════════════════
+\sectionframe{03}{The Tool}{A single Excel macro turns HTM into PDIX.}
+
+% ── SLIDE 12: PIPELINE ───────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{Pipeline: HTM $\to$ PDIX}
+  \framesubtitle{6 stages, one Excel file, no installation}
+  \vspace{4pt}
+  \centering
+  \begin{tikzpicture}[
+    stage/.style={rectangle, rounded corners=3pt, draw=#1, fill=#1!10,
+      minimum width=1.5cm, minimum height=1cm, font=\scriptsize\bfseries,
+      text=#1, align=center},
+    arr/.style={-{Stealth[length=4pt]}, thick, slate},
+    node distance=4mm
+  ]
+    \node[stage=slate]  (s1) {HTM\\file};
+    \node[stage=blue, right=of s1]   (s2) {Read\\CP-1250};
+    \node[stage=amber, right=of s2]  (s3) {Pre-parse\\BEHAVIOR};
+    \node[stage=purple, right=of s3] (s4) {MSHTML\\DOM};
+    \node[stage=teal, right=of s4]   (s5) {Traverse\\+ convert};
+    \node[stage=green, right=of s5]  (s6) {Build\\PDIX};
+    \draw[arr] (s1)--(s2); \draw[arr] (s2)--(s3);
+    \draw[arr] (s3)--(s4); \draw[arr] (s4)--(s5); \draw[arr] (s5)--(s6);
+  \end{tikzpicture}
+
+  \vspace{10pt}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{exampleblock}{Output}
+        \small
+        \texttt{.pdix} (UTF-8 JSON)\\
+        \texttt{Report.xlsx} (4-sheet audit trail)\\
+        {\scriptsize Summary $\cdot$ Errors $\cdot$ Mapping $\cdot$ TreeView}
+      \end{exampleblock}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=purple}
+      \setbeamercolor{block body}{bg=purpleL}
+      \begin{block}{Config --- Experion.xlsm}
+        \small
+        Inputs $\cdot$ Screens\\
+        Styles $\cdot$ HDX mappings
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── SLIDE 13: BUILDING BLOCKS ────────────────────────────────────────────
+\begin{frame}
+  \frametitle{PDIX building blocks}
+  \framesubtitle{Six primitive shape types cover $\sim$94\% of every screen}
+  \vspace{4pt}
+  \centering
+  \begin{tikzpicture}[
+    card/.style={rectangle, rounded corners=3pt, draw=slateXL, fill=white,
+      minimum width=3.2cm, minimum height=1.5cm, align=center},
+    node distance=6mm and 10mm
+  ]
+    \node[card] (c1) {
+      \textcolor{blue}{\rule{1.4cm}{2pt}}\\[4pt]
+      \textbf{\textcolor{blue}{line}}
+    };
+    \node[card, right=of c1] (c2) {
+      \textcolor{teal}{$\diagdown\!\diagup\!\diagdown\!\diagup$}\\[4pt]
+      \textbf{\textcolor{teal}{polyline}}
+    };
+    \node[card, right=of c2] (c3) {
+      \fcolorbox{green}{greenL}{\rule{1cm}{0.5cm}}\\[4pt]
+      \textbf{\textcolor{green}{rectangle}}
+    };
+    \node[card, below=of c1] (c4) {
+      \textcolor{amber}{\Large$\bigcirc$}\\[2pt]
+      \textbf{\textcolor{amber}{oval}}
+    };
+    \node[card, below=of c2] (c5) {
+      \textcolor{purple}{\Large$\hexagon$}\\[2pt]
+      \textbf{\textcolor{purple}{polygon}}
+    };
+    \node[card, below=of c3] (c6) {
+      {\ttfamily\Large\textcolor{red}{123.4}}\\[2pt]
+      \textbf{\textcolor{red}{text / value}}
+    };
+  \end{tikzpicture}
+\end{frame}
+
+% ── SLIDE 14: PDIX OUTPUT ────────────────────────────────────────────────
+\begin{frame}[fragile]
+  \frametitle{PDIX: JSON that PI Vision imports directly}
+  \framesubtitle{One file per screen $\cdot$ UTF-8 $\cdot$ $\sim$361 KB for 568 symbols}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \begin{lstlisting}[style=jsoncode, basicstyle=\ttfamily\fontsize{6.5}{8}\selectfont\color{tealL}]
+{
+  "Display": {
+    "Name": "FCC - 13R103 AND 13R101",
+    "DisplayProperties": {
+      "BackgroundColor": "#000000"
+    },
+    "Symbols": [
+      {
+        "SymbolType": "rectangle",
+        "Configuration": {
+          "Left": 18.14, "Top": 6.43,
+          "Width": 144.38,
+          "Fill": "rgba(0,0,0,1)"
+        }
+      }
+    ]  // 568 entries
+  }
+}
+      \end{lstlisting}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \small
+      \textbf{JSON structure}\\[4pt]
+      \begin{tabular}{@{}ll@{}}
+        \textcolor{slate}{$\blacksquare$} root & \texttt{\{ \}} \\
+        \textcolor{blue}{$\blacksquare$} Display & name + bg \\
+        \textcolor{amber}{$\blacksquare$} Symbols[] & 568 entries \\
+        \textcolor{green}{$\blacksquare$} SymbolType & rect, line, \ldots \\
+        \textcolor{purple}{$\blacksquare$} Config & geom + style \\
+      \end{tabular}
+      \vspace{8pt}
+
+      \setbeamercolor{block title}{fg=amberD, bg=amberL}
+      \setbeamercolor{block body}{bg=amberL}
+      \begin{block}{\small Key facts}
+        \scriptsize
+        361 KB output for one screen\\
+        Direct import into PI Vision\\
+        Single source of truth per display\\
+        Validated round-trip on V4.3\\
+        SK-locale decimals: dots only
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── SLIDE 15: TAG BINDING ────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{Tag binding \& on-screen calculations}
+  \framesubtitle{Live PI data flows from the server through tag lookup and runtime math}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.42\textwidth}
+      \small
+      \textbf{Data flow}\\[6pt]
+      \textcolor{slate}{\rule{2pt}{8pt}} \textbf{\textcolor{slate}{PI Server}} --- \texttt{spi\_vds}\\[4pt]
+      $\downarrow$\\[2pt]
+      \textcolor{blue}{\rule{2pt}{8pt}} \textbf{\textcolor{blue}{PI Tags}} --- \texttt{\scriptsize SFCC13FC2008.PV}\\[4pt]
+      $\downarrow$\\[2pt]
+      \textcolor{amber}{\rule{2pt}{8pt}} \textbf{\textcolor{amber}{Calculation}} --- \texttt{\scriptsize 100$\times$FI3298/FC2008}\\[4pt]
+      $\downarrow$\\[2pt]
+      \textcolor{green}{\rule{2pt}{8pt}} \textbf{\textcolor{green}{Display}} --- value symbol
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=amber}
+      \setbeamercolor{block body}{bg=amberL}
+      \begin{block}{\centering\small FCC3112 --- 7 PI calculations}
+        \scriptsize
+        \begin{tabular}{@{}ll@{}}
+          \texttt{13FI3298/FC2008} & $100\times$FI3298 / FC2008 \\
+          \texttt{13FI4056/FC2008} & $100\times$FI4056 / FC2008 \\
+          \texttt{13FI6023/FC2008} & $100\times$FI6023 / FC2008 \\
+          \texttt{13LC1058}        & LC1058.PV$\times$1602/1000 \\
+          \texttt{13LI1115}        & LI1115.PV$\times$453/1000 \\
+          \texttt{13TI1102-7}      & TI1102 $-$ TI1107 \\
+          \texttt{13XC1117}        & XC1117.PV$\times$138/1000 \\
+        \end{tabular}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── SLIDE 16: CODE & DEPLOYMENT ──────────────────────────────────────────
+\begin{frame}
+  \frametitle{Three VBA modules in one Excel file}
+  \framesubtitle{2,691 lines of VBA; deploys as a single .xlsm with no installation}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=purple}
+      \setbeamercolor{block body}{bg=purpleL}
+      \begin{block}{\ttfamily modConfig\hfill\normalfont\scriptsize 434 lines}
+        \scriptsize Reads 4 Excel config sheets; fills global dictionaries
+      \end{block}
+      \setbeamercolor{block title}{fg=white, bg=teal}
+      \setbeamercolor{block body}{bg=tealL}
+      \begin{block}{\ttfamily modInit\_V4\hfill\normalfont\scriptsize 360 lines}
+        \scriptsize Creates dated output folder; builds blank Report.xlsx
+      \end{block}
+      \setbeamercolor{block title}{fg=white, bg=blue}
+      \setbeamercolor{block body}{bg=blueL}
+      \begin{block}{\ttfamily MigrationTool\_V4\_FULL\hfill\normalfont\scriptsize 1,897 lines}
+        \scriptsize DOM parse $\to$ traverse $\to$ convert $\to$ emit PDIX
+      \end{block}
+    \end{column}
+    \begin{column}{0.40\textwidth}
+      \setbeamercolor{block title}{fg=tealL, bg=ink}
+      \setbeamercolor{block body}{bg=inkSoft, fg=white}
+      \begin{block}{\centering How to use}
+        \small
+        \begin{enumerate}
+          \item Open Experion.xlsm
+          \item Click ``Run Migration''
+          \item Select HTM file
+          \item Wait for completion
+          \item Import .pdix into PI Vision
+        \end{enumerate}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ══════════════════════════════════════════════════════════════════════════
+\sectionframe{04}{Key Techniques}{How the converter actually thinks --- the hard parts.}
+
+% ── TECHNIQUE 1 ──────────────────────────────────────────────────────────
+\begin{frame}[fragile]
+  \frametitle{{\small\textcolor{amber}{\bfseries 1/6}}\quad The BEHAVIOR token}
+  \framesubtitle{Element type is embedded in raw HTML --- but MSHTML strips it on parse}
+  \vspace{4pt}
+  \begin{alertedblock}{Problem}
+    \small HTM files use a proprietary \texttt{BEHAVIOR} token in CSS to define element types.
+    MSHTML strips this token when building the DOM --- the type information is lost.
+  \end{alertedblock}
+  \vspace{2pt}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \begin{lstlisting}[style=htmcode, basicstyle=\ttfamily\fontsize{7}{9}\selectfont\color{slateL}]
+<DIV id="line_001"
+ style="
+   BEHAVIOR:url(#...#line);
+   position:absolute;
+   left:120; top:50;">
+      \end{lstlisting}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \begin{exampleblock}{Solution}
+        \small \texttt{PreParseBehaviors()} scans the raw HTML string \emph{before} building the DOM.
+        Builds a dictionary: \texttt{\{id $\to$ type\}}.
+      \end{exampleblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── TECHNIQUE 2 ──────────────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{{\small\textcolor{amber}{\bfseries 2/6}}\quad Leaf vs container}
+  \framesubtitle{Every DIV is either a layout box (pass-through) or a leaf that becomes a symbol}
+  \vspace{4pt}
+  \centering
+  \begin{tikzpicture}[
+    cont/.style={rectangle, rounded corners=2pt, draw=blue, fill=blueL,
+      minimum width=1.5cm, minimum height=0.6cm, font=\small\bfseries, text=blue},
+    leaf/.style={rectangle, rounded corners=2pt, draw=green, fill=greenL,
+      minimum width=1.5cm, minimum height=0.6cm, font=\small\bfseries, text=green},
+    edge/.style={-, slateL, thick},
+    node distance=8mm and 14mm
+  ]
+    \node[cont] (page) {Page};
+    \node[cont, below left=of page, xshift=-10mm] (ga) {Group A};
+    \node[leaf, below=of page] (rect) {Rect};
+    \node[cont, below right=of page, xshift=10mm] (gb) {Group B};
+    \node[leaf, below left=of ga] (l1) {Line 1};
+    \node[leaf, below right=of ga] (l2) {Line 2};
+    \node[leaf, below=of gb] (ov) {Oval};
+
+    \draw[edge] (page)--(ga); \draw[edge] (page)--(rect); \draw[edge] (page)--(gb);
+    \draw[edge] (ga)--(l1); \draw[edge] (ga)--(l2); \draw[edge] (gb)--(ov);
+
+    \node[below=1pt of rect, font=\scriptsize\itshape, text=green] {$\to$ PDIX};
+    \node[below=1pt of l1, font=\scriptsize\itshape, text=green] {$\to$ PDIX};
+    \node[below=1pt of l2, font=\scriptsize\itshape, text=green] {$\to$ PDIX};
+    \node[below=1pt of ov, font=\scriptsize\itshape, text=green] {$\to$ PDIX};
+  \end{tikzpicture}
+
+  \vspace{6pt}
+  \begin{columns}
+    \begin{column}{0.45\textwidth}
+      \centering\small
+      \fcolorbox{blue}{blueL}{\strut\quad\textbf{\textcolor{blue}{Container}}\quad}\\[2pt]
+      {\scriptsize has child DIVs $\cdot$ passes properties down}
+    \end{column}
+    \begin{column}{0.45\textwidth}
+      \centering\small
+      \fcolorbox{green}{greenL}{\strut\quad\textbf{\textcolor{green}{Leaf}}\quad}\\[2pt]
+      {\scriptsize no child DIVs $\cdot$ emits one PDIX symbol}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── TECHNIQUE 3 ──────────────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{{\small\textcolor{amber}{\bfseries 3/6}}\quad Property inheritance}
+  \framesubtitle{Two rules: colour OVERRIDES from child, rotation ACCUMULATES}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \begin{alertedblock}{\centering Override --- colour, fill, line}
+        \centering\small
+        Parent: \textbf{\textcolor{red}{colour = RED}}\\
+        $\downarrow$\\
+        Child: \textbf{\textcolor{blue}{colour = BLUE}}\\[6pt]
+        \fcolorbox{blue}{blue}{\textcolor{white}{\bfseries\quad Result: BLUE\quad}}\\[4pt]
+        {\scriptsize\itshape child wins}
+      \end{alertedblock}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=amber}
+      \setbeamercolor{block body}{bg=amberL}
+      \begin{block}{\centering Accumulate --- rotation, offset}
+        \centering\small
+        Parent: \textbf{\textcolor{amberD}{rotation = 30\textdegree}}\\
+        $\downarrow$\\
+        Child: \textbf{\textcolor{amberD}{+ 15\textdegree}}\\[6pt]
+        \fcolorbox{amber}{amber}{\textcolor{white}{\bfseries\quad Result: 45\textdegree\quad}}\\[4pt]
+        {\scriptsize\itshape 30\textdegree\ + 15\textdegree}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── TECHNIQUE 4 ──────────────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{{\small\textcolor{amber}{\bfseries 4/6}}\quad Coordinate mapping}
+  \framesubtitle{Two different canvases, one uniform scale ratio --- no distortion}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.30\textwidth}
+      \begin{alertedblock}{\centering HTM canvas}
+        \centering\small
+        1280 $\times$ 1024 px\\[4pt]
+        \fcolorbox{red}{redL}{\parbox{2cm}{\centering\vspace{8pt}\scriptsize(left, top)\vspace{8pt}}}
+      \end{alertedblock}
+    \end{column}
+    \begin{column}{0.30\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=amber}
+      \setbeamercolor{block body}{bg=amberL}
+      \begin{block}{\centering Scale $r$}
+        \centering\small
+        $r = \min\!\bigl(\frac{W_{\text{piv}}}{W_{\text{htm}}},\ \frac{H_{\text{piv}}}{H_{\text{htm}}}\bigr)$\\[6pt]
+        {\scriptsize uniform $\cdot$ no distortion}
+      \end{block}
+    \end{column}
+    \begin{column}{0.30\textwidth}
+      \begin{exampleblock}{\centering PI Vision canvas}
+        \centering\small
+        1667.68 $\times$ 708.66\\[4pt]
+        \fcolorbox{teal}{tealL}{\parbox{2cm}{\centering\vspace{8pt}\scriptsize(PIV\_LEFT, PIV\_TOP)\vspace{8pt}}}
+      \end{exampleblock}
+    \end{column}
+  \end{columns}
+  \vspace{8pt}
+  \centering
+  \fcolorbox{ink}{ink}{\textcolor{white}{\small\ttfamily
+    X\_piv = PIV\_LEFT + (offset + left) $\times$ r\qquad
+    Y\_piv = PIV\_TOP + (offset + top) $\times$ r
+  }}
+\end{frame}
+
+% ── TECHNIQUE 5 ──────────────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{{\small\textcolor{amber}{\bfseries 5/6}}\quad Colour normalisation}
+  \framesubtitle{Six input formats collapse to one output: rgba(r,g,b,a)}
+  \vspace{4pt}
+  \centering\small
+  \begin{tabular}{@{}lll c l@{}}
+    \toprule
+    \textbf{Input} & \textbf{Format} & & & \textbf{Output} \\
+    \midrule
+    \texttt{\#c0c0c0}          & hex 6-digit     & & $\Rightarrow$ & \texttt{\textcolor{green}{rgba(192,192,192,1)}} \\
+    \texttt{\#CCC}             & hex 3-digit     & & $\Rightarrow$ & \texttt{\textcolor{green}{rgba(192,192,192,1)}} \\
+    \texttt{rgb(192,192,192)}  & CSS rgb()       & & $\Rightarrow$ & \texttt{\textcolor{green}{rgba(192,192,192,1)}} \\
+    \texttt{rgba(0,0,0,1)}     & already valid   & & $\Rightarrow$ & \texttt{\textcolor{green}{rgba(0,0,0,1)}} \\
+    \texttt{gray}              & CSS name        & & $\Rightarrow$ & \texttt{\textcolor{green}{rgba(128,128,128,1)}} \\
+    \texttt{something}         & Honeywell null  & & $\Rightarrow$ & \texttt{\textcolor{green}{""\ (transparent)}} \\
+    \bottomrule
+  \end{tabular}
+  \vspace{8pt}
+
+  \fcolorbox{amber}{amber}{\textcolor{white}{\small\ttfamily
+    SK locale fix:\enspace FmtDbl(x) = Replace(Format(x, "0.00"), ",", ".")
+  }}
+\end{frame}
+
+% ── TECHNIQUE 6 ──────────────────────────────────────────────────────────
+\begin{frame}
+  \frametitle{{\small\textcolor{amber}{\bfseries 6/6}}\quad Line bounding box}
+  \framesubtitle{A diagonal line needs Left/Top/Width/Height --- plus a margin for the stroke}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.52\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.85]
+        \draw[red, dashed, thick] (0,0) rectangle (5,3.5);
+        \draw[blue, line width=3pt] (0.5,0.5) -- (4.5,3.0);
+        \fill[blue] (0.5,0.5) circle (3pt) node[left, font=\scriptsize\bfseries, text=blue] {P1};
+        \fill[blue] (4.5,3.0) circle (3pt) node[right, font=\scriptsize\bfseries, text=blue] {P2};
+        \draw[amberD, |<->|, thick] (-0.3,0) -- (-0.3,0.5) node[midway, left, font=\scriptsize\itshape, text=amberD] {margin};
+        \node[below, font=\scriptsize\itshape, text=red] at (2.5,-0.15) {bounding box (Left, Top, Width, Height)};
+      \end{tikzpicture}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \setbeamercolor{block title}{fg=white, bg=amber}
+      \setbeamercolor{block body}{bg=amberL}
+      \begin{block}{Margin formula}
+        \small\ttfamily
+        margin =\\
+        \quad LINE\_PERP\_BASE\\
+        \quad + (StrokeWidth $-$ 1)\\
+        \quad $\times$ LINE\_PERP\_INC
+      \end{block}
+      \vspace{4pt}
+      \begin{exampleblock}{Why it matters}
+        \small Without the margin, a thick stroke would be clipped at the bounding box edge.\\[2pt]
+        +1\,px stroke $\approx$ 0.38\,px margin.
+      \end{exampleblock}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ══════════════════════════════════════════════════════════════════════════
+\sectionframe{05}{The Results}{What we have today --- and where this can go.}
+
+% ── SLIDE 25: RESULTS DASHBOARD ──────────────────────────────────────────
+\begin{frame}
+  \frametitle{Current results: V4.3}
+  \framesubtitle{6 of 8 element types implemented $\cdot$ 75\% of every screen migrated automatically}
+  \vspace{4pt}
+  \begin{center}
+    \kpibox{$\sim$75\%}{migration rate}{teal}\hfill
+    \kpibox{6/8}{element types done}{blue}\hfill
+    \kpibox{481}{symbols in smoke test}{green}\hfill
+    \kpibox{2,691}{lines of VBA code}{amber}
+  \end{center}
+  \vspace{8pt}
+  \small\textbf{FCC3112 outcome:}\\[4pt]
+  \begin{tikzpicture}
+    \fill[green]  (0,0) rectangle (7.6,0.5);
+    \fill[amber]  (7.6,0) rectangle (9.44,0.5);
+    \fill[purple] (9.44,0) rectangle (10.05,0.5);
+    \fill[red]    (10.05,0) rectangle (10.3,0.5);
+    \node[font=\scriptsize\bfseries, white] at (3.8,0.25) {MIGRATED 412 (78\%)};
+    \node[font=\scriptsize\bfseries, white] at (8.52,0.25) {UNSUP 79};
+    \node[font=\tiny\bfseries, white] at (9.75,0.25) {5\%};
+    \node[font=\tiny\bfseries, white] at (10.18,0.25) {2\%};
+  \end{tikzpicture}
+
+  \vspace{6pt}
+  \fcolorbox{green}{greenL}{\small\textcolor{green}{\bfseries $\checkmark$ V4.3 smoke test:} \textcolor{slate}{Exact match on FCC3112 $\cdot$ 481 symbols}}
+\end{frame}
+
+% ── SLIDE 26: POLYGON CHALLENGE ──────────────────────────────────────────
+\begin{frame}
+  \frametitle{Vessel shapes: the 18\% we cannot yet migrate}
+  \framesubtitle{FCC3112 has 104 closed 34-point polygons --- currently unsupported}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \begin{column}{0.50\textwidth}
+      % Uncomment if image is available:
+      % \includegraphics[width=\textwidth]{01_Vstupy/FCC3112/FCC3112.png}
+      \fcolorbox{slate}{slateXL}{\parbox{0.9\textwidth}{\centering\vspace{30pt}%
+        \textcolor{slate}{\textit{[FCC3112.png]}}%
+        \vspace{30pt}}}
+    \end{column}
+    \begin{column}{0.46\textwidth}
+      \begin{alertedblock}{Problem}
+        \small 104 vessel shapes are closed polygons with up to 34 points each. Polygon type is not yet implemented in V4.
+      \end{alertedblock}
+      \begin{exampleblock}{Next step}
+        \small Add polygon type $\to$ +18\% rate $\to$ from 75\% to $\sim$93\% automatic
+      \end{exampleblock}
+      \setbeamercolor{block title}{fg=amberD, bg=amberL}
+      \setbeamercolor{block body}{bg=amberL}
+      \begin{block}{}
+        \centering
+        {\Large\bfseries\textcolor{amberD}{$\sim$19\%}} {\small\textcolor{slate}{of all symbols in both screens}}
+      \end{block}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% ── SLIDE 27: THANK YOU ──────────────────────────────────────────────────
+{
+\setbeamercolor{background canvas}{bg=ink}
+\begin{frame}[plain]
+  \vfill
+  \begin{center}
+    {\fontsize{48}{54}\selectfont\bfseries\textcolor{white}{Thank you}}\\[14pt]
+    {\large\itshape\textcolor{slateL}{Questions and comments?}}\\
+    \vspace{24pt}
+    {\small\textcolor{slate}{Ale\v{s}\enspace$\cdot$\enspace Refinery Automation Engineering\enspace$\cdot$\enspace Semestral Project LS 2026}}
+  \end{center}
+  \vfill
+\end{frame}
+}
+
+\end{document}

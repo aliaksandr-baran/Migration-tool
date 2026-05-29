@@ -1,0 +1,216 @@
+Option Explicit
+
+'Public Function horizontal_alignment_pb(strAlign As String) As Variant
+'
+'  Select Case strAlign
+'
+'    Case "center"
+'      horizontal_alignment = pbCenter
+'
+'    Case "left"
+'      horizontal_alignment = pbLeft
+'
+'    Case "right"
+'      horizontal_alignment = pbRight
+'
+'  End Select
+'
+'End Function
+
+Public Function line_end(ByVal colHDX As Collection, ByVal strID As String) As Long
+
+  Dim lngLineEnd As Long
+
+      If (colHDX("endarrow").varStyle > 0) And (colHDX("startarrow").varStyle > 0) Then
+        lngLineEnd = 1
+        MsgBox "skontroluj zakoncenie ciar " & strID & " " & colHDX("endarrow").varStyle & " " & colHDX("startarrow").varStyle
+      ElseIf (colHDX("endarrow").varStyle = 0) And (colHDX("startarrow").varStyle = 0) Then
+        lngLineEnd = 0
+      ElseIf (colHDX("endarrow").varStyle = 1) Then
+        lngLineEnd = 3
+      ElseIf (colHDX("endarrow").varStyle = 2) Then
+        lngLineEnd = 3
+      ElseIf (colHDX("endarrow").varStyle = 3) Then
+        lngLineEnd = 2
+      ElseIf (colHDX("startarrow").varStyle = 1) Then
+        lngLineEnd = 2
+      ElseIf (colHDX("startarrow").varStyle = 2) Then
+        lngLineEnd = 2
+      ElseIf (colHDX("startarrow").varStyle = 3) Then
+        lngLineEnd = 3
+      Else
+        MsgBox "nezname zakoncenie ciar " & strID
+        lngLineEnd = 0
+      End If
+      
+      line_end = lngLineEnd
+      
+End Function
+Public Function horizontal_alignment(ByVal colStyles As Collection, strAlign As String, lngRWidth As Long, lngLeft As Long, lngTWidth As Long) As Long
+
+  Select Case LCase(strAlign)
+    
+    Case "center"
+      horizontal_alignment = lngLeft + colStyles("padding-left").varStyle * dblConv + (lngRWidth + dblConv * colStyles("padding-left").varStyle + dblConv * colStyles("padding-right").varStyle - lngTWidth) / 2
+      'horizontal_alignment = lngLeft + maxv(0, (lngRWidth - lngTWidth)) / 2
+      
+    Case "left", "justify"
+      horizontal_alignment = lngLeft + colStyles("padding-left").varStyle * dblConv
+      
+    Case "right"
+      horizontal_alignment = lngLeft + (lngRWidth - colStyles("padding-right").varStyle * dblConv - lngTWidth)
+      'horizontal_alignment = lngLeft + maxv(0, (lngRWidth - lngTWidth))
+      
+    Case Else
+      MsgBox "issue with text alignment"
+      horizontal_alignment = lngLeft + colStyles("padding-left").varStyle * dblConv
+
+  End Select
+
+End Function
+
+Public Function horizontal_alignment_num(strAlign As String) As Long
+
+  Select Case LCase(strAlign)
+    
+    Case "center"
+      horizontal_alignment_num = 0
+      
+    Case "left", "justify"
+      horizontal_alignment_num = 1
+      
+    Case "right"
+      horizontal_alignment_num = 2
+      'horizontal_alignment = lngLeft + maxv(0, (lngRWidth - lngTWidth))
+      
+    Case Else
+      MsgBox "issue with text alignment"
+      horizontal_alignment_num = 1
+
+  End Select
+
+End Function
+
+Public Function maxv(a As Variant, b As Variant) As Variant
+  maxv = IIf(a > b, a, b)
+End Function
+
+Public Function font_bold(ByVal strFormat As String) As Boolean
+
+  If (UCase(strFormat) = "BOLD") Then
+    font_bold = True
+  Else
+    font_bold = False
+  End If
+
+End Function
+
+Public Function line_width(intWidth As Integer) As Integer
+
+  Select Case intWidth
+
+    Case 0, 1
+      line_width = 1
+    Case 2, 3, 4, 5
+      line_width = 2
+    Case Else
+      line_width = 6
+
+  End Select
+  
+End Function
+
+
+Public Function font_fam(ByVal htmlfont As String, ByVal strID As String) As String
+
+  'Debug.Print htmlfont
+
+  Select Case LCase(htmlfont)
+    
+    Case "arial"
+      font_fam = "Arial"
+      
+    Case "georgia"
+      font_fam = "Georgia"
+      
+    Case "cambria math"
+      font_fam = "Arial"
+      
+    Case "courier new"
+      font_fam = "Courier New"
+      
+    Case Else
+      MsgBox htmlfont & " not found, Arial used for " & strID
+      font_fam = "Arial"
+
+  End Select
+
+End Function
+
+Public Function linestyle_en(ByVal ls As Integer)
+'„h pbLSolid Solid
+'„h pbLDash Dash
+'„h pbLDot Dot
+'„h pbLDashDot DashDot
+'„h pbLDashDotDot DashDotDot
+'„h pbLNull Null
+  Select Case ls
+    
+    Case 0, 1
+      linestyle_en = 0
+      
+    Case 2
+      linestyle_en = 0
+      
+    Case 3 'dot dot
+      linestyle_en = 2
+
+    Case 4 'dash dash
+      linestyle_en = 1
+      
+    Case 5 'dot dot
+      linestyle_en = 2
+      
+    Case Else
+            If (ls <> -1) Then
+        MsgBox "unknown linestyle " & ls & " converted to solid"
+      End If
+      linestyle_en = 0
+
+  End Select
+
+End Function
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

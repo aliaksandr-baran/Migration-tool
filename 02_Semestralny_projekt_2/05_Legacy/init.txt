@@ -1,0 +1,283 @@
+Option Explicit
+
+Public objXLApp As Object, shScreens As Object, shCSS As Object, shStyles As Object, shInputs As Object, shHDX As Object, shTemp As Object
+Public objScreen As Object, objIE As Object, objBODY As Object, objTemp As Object, shTagInp As Object
+Public objWBDiag As Object, shTags As Object
+Public strPath As String, strDispName As String, strPrefix As String, strPIPrefix As String, strDefLCol As String
+Public strPrefixEN As String
+Public lngScreenInpHeight As Long, lngScreenInpWidth As Long, lngScreenTop As Long, lngScreenLeft As Long
+Public lngScreenHeight As Long, lngScreenWidth As Long, lngTCount As Long, intValveI As Integer, intGP As Integer, intLineG As Integer
+Public intScreensLRow As Integer, intArr As Integer
+Public dblConv As Double, dblTXTConv As Double, dblLimit As Double, dblOPLOLM As Double, dblOPHILM As Double, dblRngStDef As Double
+Public dblLimitDef As Double, dblRngLo As Double, dblRngHi As Double, dblRngLoDef As Double, dblRngHiDef As Double
+Public dblTXTnewline As Double, dblValRatio As Double
+Public colStyles As Collection, colHDX As Collection, colCSS As Collection
+Public lngATop As Long, lngALeft As Long, lngAH As Long, lngAW As Long
+Public boolErrorFlag As Boolean
+Public dispScreen As Display
+Public objXMLB As Object, objXMLS As Object, objXMLOut As Object, objCSS As Object
+Public objFSO As Object
+Public intTagC As Integer, lrowcss As Integer
+Public blLink As Boolean
+Public dblRM As Double
+Public dblXP As Double, dblYP As Double
+Public colRot As Collection
+Public dblCVP As Double, dblOVP As Double
+Public lngRB As Long
+Public dblTCI As Double
+
+Public Sub init_global()
+'inicializacia premennych ktore treba nastavit na zaciatku
+
+  Dim i As Integer, intStylesLRow As Integer, intHDXLRow As Integer
+  Dim stStyle As clsStyle
+  Dim arrPath() As String
+  
+  Set objFSO = CreateObject("scripting.filesystemobject")
+  
+  Set objXMLB = CreateObject("Msxml2.DOMDocument.6.0")
+  objXMLB.async = False
+  objXMLB.validateOnParse = False
+  Set objXMLS = CreateObject("Msxml2.DOMDocument.6.0")
+  objXMLS.async = False
+  objXMLS.validateOnParse = False
+  
+  Application.Redraw = True
+
+  boolErrorFlag = False
+  'load workbook and sheets
+  On Error Resume Next
+  Set objXLApp = GetObject(, "Excel.Application")
+  If Err.Number <> 0 Then
+    MsgBox "Open source xlsx!"
+    boolErrorFlag = True
+    Exit Sub
+  End If
+  On Error GoTo 0
+  
+  Set objWBDiag = objXLApp.workbooks.Add
+  
+  Set shTags = objWBDiag.worksheets(1)
+  shTags.Name = "Tags"
+  Set shScreens = objXLApp.workbooks("Experion.xlsx").worksheets("Screens")
+  Set shInputs = objXLApp.workbooks("Experion.xlsx").worksheets("Inputs")
+  Set shCSS = objXLApp.workbooks("Experion.xlsx").worksheets("CSS")
+  Set shStyles = objXLApp.workbooks("Experion.xlsx").worksheets("Styles")
+  Set shHDX = objXLApp.workbooks("Experion.xlsx").worksheets("HDX")
+  Set shTemp = objXLApp.workbooks("Experion.xlsx").worksheets("Temp")
+  
+  lngTCount = 1
+  shTemp.cells.Clear
+  dblRM = 0.3
+  
+  'get input parameters
+  With shInputs
+    lngScreenInpHeight = .cells(2, 2)
+    lngScreenInpWidth = .cells(3, 2)
+    lngScreenTop = .cells(4, 2)
+    lngScreenLeft = .cells(5, 2)
+    strPrefix = Trim(.cells(6, 2))
+    dblTCI = .cells(7, 2)
+    strPrefixEN = Trim(.cells(8, 2))
+    dblOPLOLM = .cells(9, 2)
+    dblOPHILM = .cells(10, 2)
+    dblLimitDef = .cells(11, 2)
+    dblRngHiDef = .cells(12, 2)
+    dblRngLoDef = .cells(13, 2)
+    dblRngStDef = .cells(14, 2)
+    strPIPrefix = Trim(.cells(15, 2))
+    dblTXTnewline = .cells(16, 2)
+    dblValRatio = .cells(17, 2)
+    strDefLCol = Trim(.cells(18, 2))
+  End With
+  
+  'get lrow and styles collection
+  Set colStyles = Nothing
+  Set colStyles = New Collection
+  With shStyles
+    intStylesLRow = .cells(.rows.Count, 1).End(-4162).row 'xlup
+    For i = 2 To intStylesLRow
+      Set stStyle = New clsStyle
+      If (IsNumeric(.cells(i, 2).Value) = True) Then
+      If InStr(.cells(i, 2), ".") > 0 Then
+        stStyle.varStyle = CDbl(.cells(i, 2).Value)
+      Else
+        stStyle.varStyle = CLng(.cells(i, 2).Value)
+      End If
+      Else
+      stStyle.varStyle = Trim(.cells(i, 2).Value)
+      End If
+      colStyles.Add Item:=stStyle, Key:=(Trim(.cells(i, 1)))
+    Next i
+  End With
+  
+  'get lrow and hdx collection
+  Set colHDX = Nothing
+  Set colHDX = New Collection
+  With shHDX
+    intHDXLRow = .cells(.rows.Count, 1).End(-4162).row 'xlup
+    For i = 2 To intHDXLRow
+      Set stStyle = New clsStyle
+      If (IsNumeric(.cells(i, 2).Value) = True) Then
+      If InStr(.cells(i, 2), ".") > 0 Then
+        stStyle.varStyle = CDbl(.cells(i, 2).Value)
+      Else
+        stStyle.varStyle = CLng(.cells(i, 2).Value)
+      End If
+      Else
+      stStyle.varStyle = Trim(.cells(i, 2).Value)
+      End If
+      colHDX.Add Item:=stStyle, Key:=(Trim(.cells(i, 1)))
+    Next i
+  End With
+  
+  'get lrow and styles collection
+  Set colCSS = Nothing
+  Set colCSS = New Collection
+  With shCSS
+    lrowcss = .cells(.rows.Count, 1).End(-4162).row 'xlup
+    For i = 2 To lrowcss
+      Set objCSS = New clsCSS
+      objCSS.fill = Trim(.cells(i, 2))
+      objCSS.line = Trim(.cells(i, 3))
+      colCSS.Add Item:=objCSS, Key:=(Trim(.cells(i, 1)))
+    Next i
+  End With
+  
+  'get lrow for screens list
+  With shScreens
+    intScreensLRow = .cells(.rows.Count, 1).End(-4162).row 'xlup
+  End With
+  
+  
+  'get path
+  arrPath = Split(ThisDisplay.Path, "\")
+  strDispName = arrPath(UBound(arrPath))
+  strPath = Replace(ThisDisplay.Path, strDispName, "")
+  
+  On Error Resume Next
+  objFSO.deletefile strPath & "Output\*.*", True
+  objFSO.deletefolder strPath & "Output\*.*", True
+  MkDir strPath & "Output"
+  MkDir strPath & "Output\Data"
+  On Error GoTo 0
+  
+  On Error Resume Next
+  Application.Displays("Template1.PDI").Close (False)
+  On Error GoTo 0
+'  Set dispScreen = Application.Displays.Open(strPath & "Template1.PDI", True)
+'  dispScreen.Symbols("Screen_label_SK").Contents = strDispName
+'  dispScreen.Symbols("Screen_label_EN").Contents = strDispName
+  
+
+End Sub
+
+Public Sub init_screen(strScreenName As String, strDescSK As String, strDescEN As String)
+
+  Dim i As Integer
+  Dim objChild As Object
+  
+  Application.Redraw = True
+  
+  intValveI = 0
+  intGP = 0
+  intLineG = 0
+  lngRB = 0
+  
+  Set colRot = New Collection
+  
+  With shInputs
+'    dblOPLOLM = .cells(9, 2)
+'    dblOPHILM = .cells(10, 2)
+'    dblLimitDef = .cells(11, 2)
+'    dblRngHiDef = .cells(12, 2)
+'    dblRngLoDef = .cells(13, 2)
+  End With
+  
+  'read file
+  Set objIE = Nothing
+  Set objIE = CreateObject("InternetExplorer.Application")
+  objIE.Visible = False
+  objIE.navigate strPath & strScreenName & ".htm"
+  Do While objIE.ReadyState <> READYSTATE_COMPLETE
+    DoEvents
+  Loop
+  
+  shTags.cells.Clear
+  With shTags
+    .cells(1, 1) = "Source"
+    .cells(1, 2) = "PI tag"
+    .cells(1, 3) = "HTML ID"
+    .cells(1, 4) = "Comment"
+  End With
+  intTagC = 1
+  
+'  Dim objts As Object
+'  Dim objxml As Object
+'  Set objxml = CreateObject("Msxml2.DOMDocument.6.0")
+'  objxml.async = False
+'  objxml.validateOnParse = False
+'  objxml.Load strPath & strScreenName
+'  Set objts = objxml.selectnodes("//*")
+'  MsgBox objts.length
+  
+  Set objScreen = objIE.document
+'  Dim objts As Object
+'  'get screen parameters
+'  Set objts = objScreen.getElementsByTagName("HTML")
+'  MsgBox objts(0).children.length
+'  For i = 0 To objts(0).children.length - 1
+'    Debug.Print objts(0).children(i).TagName
+'    If objts(0).children(i).TagName = "BODY" Then
+'      Set objBODY = objts(0).children(i)
+'      MsgBox objBODY.children(0).TagName
+'      'Exit For
+'    End If
+'  Next i
+  
+  Set objBODY = objScreen.getElementsByTagName("BODY")
+
+  Set objTemp = objScreen.getElementById("Page")
+  
+  lngScreenWidth = Left(objTemp.Style.getPropertyValue("WIDTH"), Len(objTemp.Style.getPropertyValue("WIDTH")) - 2)
+  lngScreenHeight = Left(objTemp.Style.getPropertyValue("HEIGHT"), Len(objTemp.Style.getPropertyValue("HEIGHT")) - 2)
+  
+  If (lngScreenWidth / lngScreenHeight > lngScreenInpWidth / lngScreenInpHeight) Then
+    dblConv = lngScreenInpWidth / lngScreenWidth
+  ElseIf (lngScreenWidth / lngScreenHeight < lngScreenInpWidth / lngScreenInpHeight) Then
+    dblConv = lngScreenInpHeight / lngScreenHeight
+  End If
+  
+  'MsgBox dblConv
+  dblTXTConv = dblConv * dblTCI
+  
+  lngScreenWidth = lngScreenWidth * dblConv
+  lngScreenHeight = lngScreenHeight * dblConv
+  
+  objXMLB.Load (strPath & strScreenName & "_files\bindings.xml")
+  objXMLS.Load (strPath & strScreenName & "_files\DS_datasource1.dsd")
+  
+  Set shTagInp = Nothing
+  On Error Resume Next
+  Set shTagInp = objXLApp.workbooks(strScreenName & "_tags_export.xlsx").worksheets(1)
+  On Error GoTo 0
+  
+  Set dispScreen = Application.Displays.Open(strPath & "Template1.PDI", True)
+  dispScreen.Zoom = 200
+  dispScreen.Symbols("Screen_label_SK").Contents = strDescSK
+  dispScreen.Symbols("Screen_label_EN").Contents = strDescEN
+  dispScreen.Symbols("Date_label").Contents = "PI&A, " & Format(Now(), "dd.mm. yyyy")
+  
+  MkDir strPath & "Output\Data\" & strScreenName
+  MkDir strPath & "Output\Data\" & strScreenName & "\DCS_files"
+  On Error Resume Next
+  objFSO.CopyFolder Source:=strPath & strScreenName & "_files", Destination:=strPath & "Output\Data\" & strScreenName & "\DCS_files"
+  objFSO.CopyFile Source:=strPath & strScreenName & ".png", Destination:=strPath & "Output\Data\" & strScreenName & "\"
+  On Error GoTo 0
+
+End Sub
+
+Public Sub fasdfasd()
+  MsgBox InStr("abcda", "a")
+End Sub
+

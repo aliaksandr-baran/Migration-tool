@@ -1,0 +1,547 @@
+Attribute VB_Name = "modInit_V4"
+
+Option Explicit
+' Option Explicit — обязательное объявление переменных, защита от опечаток.
+
+' ============================================================================
+'  MODULE  : modInit_V4
+'  PURPOSE : Initialization for the HTM -> PDIX migration tool.
+'            V4.2 changes:
+'              - Outputs go to "Output_Migration_YYYY-MM-DD" folder
+'                (created next to the source HTM, not next to the .xlsm)
+'              - Tracking sheets live in a SEPARATE Report .xlsx workbook,
+'                NOT in this .xlsm. The .xlsm stays clean.
+'  COMPANION: modConfig, MigrationTool_V4_FULL
+'  VERSION : 4.2
+' ============================================================================
+'
+' НАЗНАЧЕНИЕ МОДУЛЯ
+' =================
+' modInit_V4 — это "разогрев + остыв" миграции. Здесь:
+'   1. Сохраняются текущие настройки Excel перед стартом миграции,
+'      и переключается Excel в "пакетный режим" (без перерисовки, без авторасчёта)
+'   2. Создаётся датированная папка для выходных файлов рядом с HTM-исходником
+'   3. Создаётся ОТДЕЛЬНАЯ книга Report.xlsx с четырьмя листами для аудита
+'      (Summary, Errors, Mapping, TreeView). Сам Experion.xlsm не загрязняется.
+'   4. По окончании миграции Report.xlsx сохраняется и закрывается,
+'      настройки Excel восстанавливаются.
+'
+' Это аналог "try-finally" из современных языков: гарантирует, что Excel
+' будет возвращён в нормальное состояние, даже если миграция упадёт с ошибкой.
+
+
+' ============================================================================
+'  PUBLIC STATE (shared with MigrationTool_V4_FULL via Public scope)
+' ============================================================================
+' БЛОК ПУБЛИЧНЫХ ПЕРЕМЕННЫХ — доступны из MigrationTool_V4_FULL.txt.
+
+Public g_objWb            As Workbook         ' THIS .xlsm (host)
+' Ссылка на ТЕКУЩУЮ книгу-носитель кода (Experion.xlsm)
+
+Public g_wbReport         As Workbook         ' Separate Report.xlsx
+' Ссылка на ОТДЕЛЬНУЮ книгу отчёта (Report.xlsx), создаётся динамически
+
+Public g_shTreeView       As Worksheet        ' In the Report workbook
+' Лист "TreeView" в Report.xlsx — полное дерево всех узлов DOM
+
+Public g_shMapping        As Worksheet
+' Лист "Mapping" — главный отчёт: для каждого элемента, что с ним стало
+
+Public g_shSummary        As Worksheet
+' Лист "Summary" — сводка: общее количество, процент успеха и т.п.
+
+Public g_shErrors         As Worksheet
+' Лист "Errors" — только проблемные строки (фильтрованный Mapping)
+
+Public g_strOutputDir     As String           ' Output_Migration_YYYY-MM-DD\
+' Путь к датированной папке вывода (создаётся рядом с HTM-источником)
+
+Public g_strSourceHtm     As String           ' Selected HTM path
+' Полный путь к выбранному пользователем HTM-файлу
+
+Public g_strReportPath    As String           ' Final .xlsx report path
+' Полный путь к итоговому файлу отчёта
+
+Public g_strPdixPath      As String           ' Final .pdix path
+' Полный путь к итоговому PDIX-файлу
+
+Public g_dblTimeStart     As Double           ' Migration start (Timer)
+' Метка времени старта миграции (Timer = секунды от полуночи).
+' Используется для расчёта длительности миграции в отчёте.
+
+
+' --- Saved Excel runtime settings (restored on cleanup) ---
+' БЛОК СОХРАНЁННЫХ НАСТРОЕК Excel.
+' Переменные с префиксом m_ — это module-level Private state.
+' Сохраняем их в начале миграции, чтобы по окончании ВОССТАНОВИТЬ
+' Excel в то состояние, в котором он был до миграции.
+
+Private m_blnSavedScreen   As Boolean    ' Application.ScreenUpdating до изменений
+Private m_blnSavedEvents   As Boolean    ' Application.EnableEvents до изменений
+Private m_blnSavedAlerts   As Boolean    ' Application.DisplayAlerts до изменений
+Private m_lngSavedCalc     As Long       ' Application.Calculation до изменений
+Private m_blnSettingsSaved As Boolean    ' Флаг: настройки уже сохранены?
+' Флаг защищает от двойного сохранения, если InitGlobal вызвать дважды
+
+
+' ============================================================================
+'  CONSTANTS
+' ============================================================================
+
+' --- Sheet names inside the Report workbook ---
+' ИМЕНА ЛИСТОВ внутри отчётной книги Report.xlsx.
+' Вынесены в константы, чтобы при переименовании менять в одном месте.
+Public Const SHEET_TREEVIEW As String = "TreeView"
+Public Const SHEET_MAPPING  As String = "Mapping"
+Public Const SHEET_SUMMARY  As String = "Summary"
+Public Const SHEET_ERRORS   As String = "Errors"
+
+' --- Column counts per sheet ---
+' КОЛИЧЕСТВО КОЛОНОК для каждого листа.
+' Используется для пакетной записи через .Range.Resize(rows, cols).Value =
+' Значения зашиты на этапе проектирования (см. WriteTreeViewHeaders ниже).
+Public Const TV_COLS  As Long = 17   ' TreeView: 17 колонок
+Public Const MAP_COLS As Long = 9    ' Mapping / Errors: 9 колонок
+
+' --- Status enumeration values ---
+' СТРОКОВЫЕ КОНСТАНТЫ для статусов миграции каждого элемента.
+' Используется как enum: вместо magic strings — именованные константы.
+Public Const STATUS_MIGRATED    As String = "MIGRATED"      ' Успешно конвертирован
+Public Const STATUS_CONTAINER   As String = "CONTAINER"     ' Контейнер (не пишется в PDIX)
+Public Const STATUS_UNSUPPORTED As String = "UNSUPPORTED"   ' Тип элемента не поддерживается
+Public Const STATUS_SKIPPED     As String = "SKIPPED"       ' Валидация не прошла
+Public Const STATUS_ERROR       As String = "ERROR"         ' Произошёл runtime error
+
+' --- Output folder name pattern ---
+' ПРЕФИКС имени выходной папки. К нему прибавляется дата формата YYYY-MM-DD.
+Private Const OUTPUT_DIR_PREFIX As String = "Output_Migration_"
+
+
+' ============================================================================
+'  PUBLIC ENTRY POINTS
+' ============================================================================
+
+' ---------------------------------------------------------------
+'  InitGlobal : top-level setup called once per migration run.
+'  Saves Excel runtime, switches to batch mode, resets timer.
+'  NOTE: it does NOT yet create the Report workbook -- that happens
+'        in InitScreen() once we know the HTM path and folder.
+' ---------------------------------------------------------------
+' ВЕРХНЕУРОВНЕВАЯ инициализация. Вызывается ОДИН РАЗ в начале RunMigration().
+' Эта функция готовит Excel, но НЕ создаёт ещё файлы — это сделает InitScreen()
+' после того, как пользователь выберет HTM-файл (только тогда известна папка).
+
+Public Sub InitGlobal()
+
+    ' --- Шаг 1: запомнить ссылку на текущую книгу ---
+    Set g_objWb = ThisWorkbook
+
+    ' --- Шаг 2: сохранить текущие настройки Excel ---
+    ' Нужно для последующего восстановления (см. CleanupGlobal/RestoreExcelSettings)
+    SaveExcelSettings
+
+    ' --- Шаг 3: переключить Excel в пакетный режим ---
+    ' Отключает мерцание экрана, авторасчёт и т.п. — ускоряет работу в десятки раз
+    ConfigureExcelForBatch
+
+    ' --- Шаг 4: запомнить момент старта для измерения длительности ---
+    ' Timer возвращает количество секунд от полуночи (Double с миллисекундами)
+    g_dblTimeStart = Timer
+End Sub
+
+
+' ---------------------------------------------------------------
+'  InitScreen : per-screen setup after the user picks the HTM.
+'   1. Build dated output folder Output_Migration_YYYY-MM-DD
+'   2. Compose final pdix and report paths
+'   3. Create a fresh Report .xlsx workbook with 4 sheets
+' ---------------------------------------------------------------
+' ПОДГОТОВКА к обработке КОНКРЕТНОГО HTM-файла.
+' Вызывается ПОСЛЕ того, как пользователь выбрал файл в диалоге.
+' Три задачи:
+'   1) создать папку для выходных файлов (с датой в имени)
+'   2) сформировать пути к pdix и xlsx
+'   3) создать ОТДЕЛЬНУЮ книгу Report.xlsx с четырьмя листами
+
+Public Sub InitScreen(ByVal strHtmPath As String)
+
+    Dim objFso     As Object       ' FileSystemObject — для работы с файлами/папками
+    Dim strHtmDir  As String       ' Папка, где лежит исходный HTM
+    Dim strBase    As String       ' Имя HTM без расширения (для построения имён выхода)
+    Dim strDate    As String       ' Текущая дата в формате "YYYY-MM-DD"
+
+    ' --- Запомнить путь к исходному HTM ---
+    g_strSourceHtm = strHtmPath
+
+    ' --- Создать объект FileSystemObject через позднее связывание ---
+    ' Поздним связыванием избегаем зависимости от референса Microsoft Scripting Runtime
+    Set objFso = CreateObject("Scripting.FileSystemObject")
+
+    ' --- 1. Dated output folder, next to the HTM ---
+    ' Извлекаем папку, в которой лежит исходный HTM
+    strHtmDir = objFso.GetParentFolderName(strHtmPath)
+    ' Форматируем текущую дату как "2026-05-11"
+    strDate = Format(Date, "yyyy-mm-dd")
+    ' Собираем итоговый путь: <папка_HTM>\Output_Migration_2026-05-11\
+    g_strOutputDir = strHtmDir & "\" & OUTPUT_DIR_PREFIX & strDate & "\"
+
+    ' Если такой папки ещё нет — создаём её
+    If Not objFso.FolderExists(g_strOutputDir) Then
+        objFso.CreateFolder g_strOutputDir
+    End If
+
+    ' --- 2. Output paths ---
+    ' GetBaseName возвращает имя файла БЕЗ расширения (например, "FCC3112")
+    strBase = objFso.GetBaseName(strHtmPath)
+    ' Полные пути к двум выходным файлам
+    g_strPdixPath = g_strOutputDir & strBase & ".pdix"            ' FCC3112.pdix
+    g_strReportPath = g_strOutputDir & strBase & "_Report.xlsx"   ' FCC3112_Report.xlsx
+
+    ' --- 3. Create / replace the Report workbook ---
+    ' Создаём в памяти новую книгу с четырьмя листами (см. ниже).
+    ' Файл на диск пока НЕ сохраняется — это сделает FinalizeReport в конце.
+    CreateReportWorkbook
+End Sub
+
+
+' ---------------------------------------------------------------
+'  FinalizeReport : save Report.xlsx, close it, return path.
+'  Called near the end of RunMigration (after sheets are populated).
+' ---------------------------------------------------------------
+' ЗАВЕРШЕНИЕ работы с отчётной книгой.
+' Сохраняет Report.xlsx на диск и закрывает её.
+' Вызывается ближе к концу RunMigration, ПОСЛЕ того как все четыре листа
+' заполнены данными миграции.
+
+Public Sub FinalizeReport()
+
+    ' On Error Resume Next — терпимая обработка ошибок:
+    ' если что-то пойдёт не так (например, файл уже открыт другим процессом),
+    ' просто пропустим и продолжим. Лучше потерять отчёт, чем сломать миграцию.
+    On Error Resume Next
+
+    ' Проверка: книга вообще создавалась?
+    If Not g_wbReport Is Nothing Then
+        ' Activate first sheet for nicer initial view
+        ' Когда пользователь откроет xlsx, он увидит лист Summary первым
+        g_wbReport.Worksheets(SHEET_SUMMARY).Activate
+
+        ' Suppress "file already exists" prompt
+        ' Если файл уже существует (повторный запуск), Excel хочет показать
+        ' диалог "перезаписать?". Отключаем эту проверку.
+        Application.DisplayAlerts = False
+        ' Сохраняем с указанием формата .xlsx (FileFormat:=51 = xlOpenXMLWorkbook)
+        g_wbReport.SaveAs Filename:=g_strReportPath, _
+                          FileFormat:=51            ' xlOpenXMLWorkbook
+        ' Восстанавливаем DisplayAlerts на то значение, которое было до миграции
+        Application.DisplayAlerts = m_blnSavedAlerts
+
+        ' Закрываем книгу. SaveChanges:=False — мы уже сохранили через SaveAs
+        g_wbReport.Close SaveChanges:=False
+        Set g_wbReport = Nothing    ' Освободить COM-ссылку
+    End If
+
+    ' --- Освободить ссылки на листы (книга закрыта, ссылки уже невалидны) ---
+    Set g_shTreeView = Nothing
+    Set g_shMapping = Nothing
+    Set g_shSummary = Nothing
+    Set g_shErrors = Nothing
+
+    ' Выключить тихую обработку ошибок
+    On Error GoTo 0
+End Sub
+
+
+' ---------------------------------------------------------------
+'  CleanupGlobal : restore Excel settings, even on error path.
+'  If the Report workbook is still open, close it without saving.
+' ---------------------------------------------------------------
+' ФИНАЛЬНАЯ УБОРКА.
+' Вызывается ВСЕГДА — и при успешном завершении, и при ошибке
+' (в RunMigration есть On Error GoTo Cleanup -> CleanupGlobal).
+' Это критично: Excel должен быть возвращён в нормальное состояние,
+' иначе пользователь увидит "зависший" Excel с отключённой перерисовкой.
+
+Public Sub CleanupGlobal()
+
+    ' --- Шаг 1: если отчётная книга всё ещё открыта (значит, FinalizeReport
+    '     не успел отработать — например, из-за ошибки), закрываем без сохранения ---
+    On Error Resume Next
+    If Not g_wbReport Is Nothing Then
+        g_wbReport.Close SaveChanges:=False
+        Set g_wbReport = Nothing
+    End If
+    On Error GoTo 0
+
+    ' --- Шаг 2: восстановить настройки Excel ---
+    RestoreExcelSettings
+End Sub
+
+
+' ============================================================================
+'  EXCEL RUNTIME CONFIG
+' ============================================================================
+' БЛОК УПРАВЛЕНИЯ настройками Excel runtime.
+' Это PRIVATE функции — детали реализации, видимые только внутри модуля.
+
+' --- Сохранение текущих настроек Excel в переменные m_... ---
+' Вызывается до того, как ConfigureExcelForBatch их перепишет.
+Private Sub SaveExcelSettings()
+    ' Защита от двойного сохранения: если уже сохраняли, пропускаем
+    ' (иначе второй вызов перезапишет "правильные" значения "пакетными")
+    If m_blnSettingsSaved Then Exit Sub
+
+    ' Сохраняем по очереди ВСЕ четыре настройки
+    m_blnSavedScreen = Application.ScreenUpdating
+    m_blnSavedEvents = Application.EnableEvents
+    m_blnSavedAlerts = Application.DisplayAlerts
+    m_lngSavedCalc = Application.Calculation
+
+    ' Поднимаем флаг "сохранено"
+    m_blnSettingsSaved = True
+End Sub
+
+
+' --- Переключение Excel в пакетный режим (быстрая работа без UI-эффектов) ---
+Private Sub ConfigureExcelForBatch()
+    ' ScreenUpdating = False — не перерисовывать экран на каждое изменение.
+    ' КРИТИЧНО для производительности: без этого 5000 ячеек = 5000 перерисовок
+    Application.ScreenUpdating = False
+
+    ' EnableEvents = False — не запускать события Worksheet_Change, BeforeSave и т.п.
+    ' Иначе любое наше присваивание триггерит чужие макросы
+    Application.EnableEvents = False
+
+    ' DisplayAlerts = False — не показывать диалоги ("сохранить изменения?"),
+    ' автоматически отвечать "да" на все
+    Application.DisplayAlerts = False
+
+    ' Calculation = xlCalculationManual — не пересчитывать формулы автоматически.
+    ' Без этого каждое изменение ячейки = пересчёт всех формул в книге
+    Application.Calculation = xlCalculationManual
+
+    ' Cursor = xlWait — показать пользователю "песочные часы" вместо стрелки
+    Application.Cursor = xlWait
+
+    ' StatusBar = текст — внизу Excel показывается прогресс
+    Application.StatusBar = "Migration starting..."
+End Sub
+
+
+' --- Восстановление настроек Excel в исходное состояние ---
+Private Sub RestoreExcelSettings()
+    On Error Resume Next
+    ' Если настройки были сохранены — восстановить именно те значения
+    If m_blnSettingsSaved Then
+        Application.ScreenUpdating = m_blnSavedScreen
+        Application.EnableEvents = m_blnSavedEvents
+        Application.DisplayAlerts = m_blnSavedAlerts
+        Application.Calculation = m_lngSavedCalc
+        m_blnSettingsSaved = False     ' Сбросить флаг (теперь "не сохранено")
+    Else
+        ' Защитный fallback: если флаг "не сохранено" (значит, SaveExcelSettings
+        ' не вызывалась или произошла ошибка), всё равно выставить стандартные значения
+        Application.ScreenUpdating = True
+        Application.EnableEvents = True
+        Application.DisplayAlerts = True
+        Application.Calculation = xlCalculationAutomatic
+    End If
+    Application.Cursor = xlDefault       ' Курсор -> обычная стрелка
+    Application.StatusBar = False        ' False = убрать наш текст (вернуть стандарт)
+    On Error GoTo 0
+End Sub
+
+
+' ============================================================================
+'  REPORT WORKBOOK MANAGEMENT
+' ============================================================================
+' БЛОК УПРАВЛЕНИЯ отчётной книгой Report.xlsx.
+
+' ---------------------------------------------------------------
+'  CreateReportWorkbook : new .xlsx workbook with 4 named sheets,
+'                        each pre-populated with header row.
+' ---------------------------------------------------------------
+' СОЗДАНИЕ новой книги Report.xlsx с четырьмя листами.
+' Книга существует пока что только в памяти — на диск её сохранит FinalizeReport.
+
+Private Sub CreateReportWorkbook()
+
+    Dim wbNew  As Workbook
+    Dim sh     As Worksheet
+    Dim lngI   As Long
+
+    ' --- New blank workbook ---
+    ' Workbooks.Add() создаёт новую пустую книгу с одним листом по умолчанию.
+    ' Результат — ссылка на эту книгу. Запоминаем в глобальной переменной.
+    Set wbNew = Workbooks.Add
+    Set g_wbReport = wbNew
+
+    ' --- Remove every default sheet except the first one (will be renamed) ---
+    ' В разных версиях Excel "новая книга" может иметь 1 или 3 листа.
+    ' Удаляем все, кроме первого — его потом переименуем в Summary.
+    Application.DisplayAlerts = False    ' Подавить диалог "вы уверены, что хотите удалить?"
+    Do While wbNew.Worksheets.Count > 1
+        ' Удаляем самый последний лист (с конца). Цикл повторяется, пока листов > 1.
+        wbNew.Worksheets(wbNew.Worksheets.Count).Delete
+    Loop
+    Application.DisplayAlerts = True
+
+    ' --- Rename + add the 4 we need: Summary first (front sheet) ---
+    ' Шаг 1: первый (оставшийся) лист переименовать в "Summary"
+    wbNew.Worksheets(1).Name = SHEET_SUMMARY
+    Set g_shSummary = wbNew.Worksheets(SHEET_SUMMARY)
+
+    ' Шаг 2-4: добавить ещё три листа, каждый ПОСЛЕ предыдущего.
+    ' Порядок (Summary, Errors, Mapping, TreeView) специально такой:
+    ' Summary видна первой при открытии, потом — Errors с проблемами,
+    ' затем — полный Mapping, и последним — гигантский TreeView для отладки.
+
+    Set g_shErrors = wbNew.Worksheets.Add(After:=g_shSummary)
+    g_shErrors.Name = SHEET_ERRORS
+
+    Set g_shMapping = wbNew.Worksheets.Add(After:=g_shErrors)
+    g_shMapping.Name = SHEET_MAPPING
+
+    Set g_shTreeView = wbNew.Worksheets.Add(After:=g_shMapping)
+    g_shTreeView.Name = SHEET_TREEVIEW
+
+    ' --- Headers ---
+    ' Записать строку заголовков в каждый лист (жирный шрифт + фон + граница).
+    ' Делегируем каждому листу свою функцию заголовков:
+    WriteSummaryHeaders g_shSummary
+    WriteMappingHeaders g_shErrors     ' Errors имеет ТУ ЖЕ структуру, что Mapping
+    WriteMappingHeaders g_shMapping
+    WriteTreeViewHeaders g_shTreeView
+End Sub
+
+
+' ---------------------------------------------------------------
+'  EnsureSheet : kept as a public helper for any code that may
+'                still want to look up by name.
+' ---------------------------------------------------------------
+' ВСПОМОГАТЕЛЬНАЯ функция: вернуть лист по имени, создав его если нет.
+' Сохранена как Public для legacy-совместимости — в текущей версии V4
+' не вызывается, но может пригодиться будущим расширениям.
+
+Public Function EnsureSheet(ByVal strName As String) As Worksheet
+
+    Dim shResult As Worksheet
+    Dim wbTarget As Workbook
+
+    ' --- Выбрать целевую книгу: предпочтительно Report, иначе текущую ---
+    If Not g_wbReport Is Nothing Then
+        Set wbTarget = g_wbReport
+    Else
+        Set wbTarget = ThisWorkbook
+    End If
+
+    ' --- Попытаться найти лист с таким именем ---
+    On Error Resume Next                          ' Тихая обработка ошибки
+    Set shResult = wbTarget.Worksheets(strName)   ' Если листа нет — ошибка
+    On Error GoTo 0
+
+    ' --- Если не нашли (shResult = Nothing) — создаём ---
+    If shResult Is Nothing Then
+        ' Добавить после самого последнего листа
+        Set shResult = wbTarget.Worksheets.Add( _
+            After:=wbTarget.Worksheets(wbTarget.Worksheets.Count))
+        shResult.Name = strName
+    End If
+
+    ' Вернуть лист (либо найденный, либо только что созданный)
+    Set EnsureSheet = shResult
+End Function
+
+
+' ---------------------------------------------------------------
+'  WriteTreeViewHeaders : header row for TreeView sheet.
+' ---------------------------------------------------------------
+' ЗАПИСЬ заголовков для листа TreeView. 17 колонок.
+' Порядок заголовков ДОЛЖЕН совпадать с порядком в LogTreeNode() из главного модуля!
+
+Private Sub WriteTreeViewHeaders(ByVal sh As Worksheet)
+
+    Dim arrHdr() As Variant       ' Массив строк-заголовков
+
+    ' Создаём массив из 17 значений через Array() — это удобнее, чем
+    ' заполнять каждую ячейку по отдельности
+    arrHdr = Array( _
+        "Depth", "ID", "TagName", "Type", "Role", _
+        "OffLeft", "OffTop", "Left", "Top", _
+        "Width", "Height", "Rotation", _
+        "LineColor", "FillColor", "LineWidth", _
+        "Status", "Notes")
+
+    ' Записать массив в строку 1 (A1:Q1) одним присваиванием — это в десятки раз
+    ' быстрее, чем 17 отдельных Cells(1, n).Value = ...
+    sh.Range("A1").Resize(1, TV_COLS).Value = arrHdr
+
+    ' --- Форматирование строки заголовков ---
+    With sh.Range("A1").Resize(1, TV_COLS)
+        .Font.Bold = True                                ' Жирный шрифт
+        .Interior.Color = RGB(220, 230, 245)             ' Светло-голубой фон
+        .Borders(xlEdgeBottom).LineStyle = xlContinuous  ' Линия снизу
+    End With
+End Sub
+
+
+' ---------------------------------------------------------------
+'  WriteMappingHeaders : header row for Mapping / Errors sheet.
+' ---------------------------------------------------------------
+' ЗАПИСЬ заголовков для листов Mapping и Errors. 9 колонок.
+' Используется ДВАЖДЫ — оба листа имеют одинаковую структуру.
+
+Private Sub WriteMappingHeaders(ByVal sh As Worksheet)
+
+    Dim arrHdr() As Variant
+
+    arrHdr = Array( _
+        "HTM_ID", "Type", "Role", "Status", _
+        "PDIX_Symbol", "DCS_Tag", _
+        "Source_L", "Source_T", "Notes")
+
+    sh.Range("A1").Resize(1, MAP_COLS).Value = arrHdr
+
+    With sh.Range("A1").Resize(1, MAP_COLS)
+        .Font.Bold = True
+        .Interior.Color = RGB(220, 245, 230)             ' Светло-зелёный фон
+        .Borders(xlEdgeBottom).LineStyle = xlContinuous
+    End With
+End Sub
+
+
+' ---------------------------------------------------------------
+'  WriteSummaryHeaders : layout for Summary sheet.
+' ---------------------------------------------------------------
+' СТРУКТУРА листа Summary отличается от Mapping/TreeView:
+' это не таблица, а пары "Метрика | Значение" с большим заголовком сверху.
+
+Private Sub WriteSummaryHeaders(ByVal sh As Worksheet)
+
+    ' --- Большой заголовок в A1 ---
+    sh.Range("A1").Value = "Migration Summary"
+    With sh.Range("A1")
+        .Font.Bold = True
+        .Font.Size = 14                              ' Крупный шрифт
+        .Interior.Color = RGB(245, 230, 220)         ' Светло-оранжевый фон
+    End With
+
+    ' --- Заголовки столбцов в строке 2 ---
+    sh.Range("A2").Value = "Metric"
+    sh.Range("B2").Value = "Value"
+    With sh.Range("A2:B2")
+        .Font.Bold = True
+        .Borders(xlEdgeBottom).LineStyle = xlContinuous
+    End With
+
+    ' --- Установить ширину колонок (НЕ AutoFit!) ---
+    ' Колонка A — для названий метрик (32 символа)
+    sh.Columns("A").ColumnWidth = 32
+    ' Колонка B — для значений, в том числе длинных путей к файлам (60 символов)
+    sh.Columns("B").ColumnWidth = 60
+End Sub
+
+
+' ============================================================================
+'  END OF MODULE  --  modInit_V4  (V4.2)
+' ============================================================================

@@ -1,0 +1,459 @@
+% ============================================================
+%  DCS -> PI Vision Migration Tool  |  Promotional Poster
+%  Design: "Control Loop" — see poster-philosophy.md
+%  A3 landscape — compile with: lualatex Poster_EN.tex
+% ============================================================
+\documentclass[12pt]{article}
+
+% --- Typography (lualatex + fontspec, Windows system fonts) ---
+\usepackage{fontspec}
+\setmainfont{Arial}[
+  BoldFont       = {Arial Bold},
+  ItalicFont     = {Arial Italic},
+  BoldItalicFont = {Arial Bold Italic}
+]
+\setmonofont{Courier New}[
+  BoldFont       = {Courier New Bold},
+  ItalicFont     = {Courier New Italic},
+  BoldItalicFont = {Courier New Bold Italic}
+] 
+
+\usepackage[english]{babel}
+\usepackage[
+  a3paper, landscape,
+  top=0.9cm, bottom=0.6cm,
+  left=1.3cm, right=1.3cm
+]{geometry}
+
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{colortbl}
+\usepackage{calc}
+
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+
+% ----------------------------------------------------------
+%  Colour palette — drawn from the control room
+% ----------------------------------------------------------
+\definecolor{PageBg}{RGB}{14,20,38}
+\definecolor{NavyDark}{RGB}{14,20,38}
+\definecolor{NavyMid}{RGB}{30,58,118}
+\definecolor{NavyLight}{RGB}{230,236,252}
+\definecolor{Teal}{RGB}{0,148,158}
+\definecolor{TealDeep}{RGB}{0,105,115}
+\definecolor{TealLight}{RGB}{220,246,248}
+\definecolor{Amber}{RGB}{185,122,0}
+\definecolor{AmberLight}{RGB}{255,248,215}
+\definecolor{Coral}{RGB}{188,50,40}
+\definecolor{CoralLight}{RGB}{255,236,233}
+\definecolor{Steel}{RGB}{92,108,135}
+\definecolor{White}{RGB}{255,255,255}
+
+\pagecolor{PageBg}
+
+% ----------------------------------------------------------
+%  Box style factory — tighter padding vs prior version
+% ----------------------------------------------------------
+\tcbset{
+  posterbase/.style={
+    enhanced, arc=4pt, boxrule=1.2pt,
+    fonttitle=\bfseries\small, coltitle=White,
+    attach boxed title to top left={yshift=-2.5mm, xshift=5mm},
+    boxed title style={arc=3pt, sharp corners=downhill, boxrule=0pt},
+    left=7pt, right=7pt, top=4pt, bottom=3pt    % tighter padding
+  },
+  navybox/.style={posterbase,
+    colback=NavyLight, colframe=NavyMid,
+    boxed title style={colback=NavyMid,
+      arc=3pt, sharp corners=downhill, boxrule=0pt}},
+  tealbox/.style={posterbase,
+    colback=TealLight, colframe=Teal,
+    boxed title style={colback=Teal,
+      arc=3pt, sharp corners=downhill, boxrule=0pt}},
+  amberbox/.style={posterbase,
+    colback=AmberLight, colframe=Amber,
+    boxed title style={colback=Amber,
+      arc=3pt, sharp corners=downhill, boxrule=0pt}},
+  coralbox/.style={posterbase,
+    colback=CoralLight, colframe=Coral,
+    boxed title style={colback=Coral,
+      arc=3pt, sharp corners=downhill, boxrule=0pt}}
+}
+
+% Column widths: 26 / ~44 / 26  (pipeline dominates)
+\newlength{\Cgut}\setlength{\Cgut}{12pt}
+\newlength{\Cone}
+\newlength{\Ctwo}
+
+\begin{document}
+\setlength{\Cone}{0.257\textwidth}
+\setlength{\Ctwo}{\textwidth - 2\Cone - 2\Cgut}
+
+% Force the entire page into a single vbox of exactly \textheight.
+% \vfill before the footer distributes any slack — guarantees 1 page.
+\noindent\vbox to \textheight\bgroup
+
+% ======================================================
+%  HEADER — Teal hairline below = signal separator
+% ======================================================
+\begin{tcolorbox}[
+  enhanced, colback=NavyDark, colframe=NavyDark,
+  arc=5pt, boxrule=0pt,
+  borderline south={1.5pt}{0pt}{Teal},
+  left=12pt, right=12pt, top=6pt, bottom=7pt
+]
+  \begin{minipage}[c]{0.10\linewidth}
+    \centering
+    \includegraphics[height=2.1cm, width=\linewidth,
+      keepaspectratio]{cropped-logo_black_lightblue_transparent.png}
+  \end{minipage}%
+  \hfill%
+  \begin{minipage}[c]{0.56\linewidth}
+    \centering
+    {\color{White}\fontsize{28}{33}\selectfont\bfseries
+      DCS \;$\longrightarrow$\; PI Vision Migration Tool}\\[4pt]
+    {\color{Teal}\fontsize{12}{15}\selectfont
+      Automated conversion of Honeywell Experion HMI screens
+      to OSIsoft PI Vision display format}\\[3pt]
+    {\color{Steel}\fontsize{10}{12}\selectfont
+      \itshape Bc.\ Aliaksandr Baran}
+  \end{minipage}%
+  \hfill%
+  \begin{minipage}[c]{0.20\linewidth}
+    \begin{tcolorbox}[
+      enhanced, colback=NavyMid!35!NavyDark, colframe=Teal!40,
+      arc=3pt, boxrule=0.7pt, left=6pt, right=4pt, top=4pt, bottom=4pt
+    ]
+      \color{White}\footnotesize
+      \renewcommand{\arraystretch}{1.25}
+      \begin{tabular}{@{}>{\bfseries}l l@{}}
+        Source:   & HTM (.htm)   \\
+        Target:   & PDIX (.pdix) \\
+        Platform: & Excel VBA    \\
+        Version:  & 4.2          \\
+        Domain:   & Refinery DCS \\
+      \end{tabular}
+    \end{tcolorbox}
+  \end{minipage}%
+  \hfill%
+  \begin{minipage}[c]{0.09\linewidth}
+    \centering
+    \includegraphics[height=2.1cm, width=\linewidth,
+      keepaspectratio]{fchpt_800.png}
+  \end{minipage}
+\end{tcolorbox}
+
+\vspace{1pt}
+
+% ======================================================
+%  BODY — three asymmetric columns
+% ======================================================
+
+% ----- COLUMN 1 -----
+\begin{minipage}[t]{\Cone}%
+\null\nointerlineskip
+  \begin{tcolorbox}[coralbox, title={The Problem}]
+    \small
+    Oil refineries running \textbf{Honeywell Experion DCS} rely on
+    hundreds of custom HMI screens in a proprietary HTM format.
+    Migrating to \textbf{OSIsoft PI Vision} means recreating every
+    screen by hand — weeks of effort, with significant human error.
+
+    \vspace{4pt}
+    \noindent\textcolor{Coral!50}{\rule{\linewidth}{0.4pt}}
+    \vspace{3pt}
+
+    {\small\color{NavyMid}
+      \textbf{Cost:} Manually migrating one process unit screen
+      can take \textbf{4–8 hours} of engineering time.}
+  \end{tcolorbox}
+
+  \vspace{3pt}
+
+  \begin{tcolorbox}[
+    enhanced, colback=NavyDark, colframe=Teal,
+    arc=4pt, boxrule=1.2pt, left=4pt, right=4pt, top=4pt, bottom=4pt
+  ]
+    \centering
+    {\color{Teal}\small\bfseries
+      Source Display — FCC3112 (Honeywell Experion)}\\[3pt]
+    \includegraphics[width=\linewidth, keepaspectratio]%
+      {../../../01_Vstupy/FCC3112/FCC3112.png}\\[2pt]
+    {\color{Steel}\scriptsize
+      238 elements: polylines, control valves,
+      regulators, text labels}
+  \end{tcolorbox}
+
+  \vspace{3pt}
+
+  \begin{tcolorbox}[tealbox, title={The Solution}]
+    \small
+    A \textbf{standalone Excel VBA macro} (.xlsm) parses
+    the HTM source, walks the full DOM tree, resolves nested
+    property inheritance, and writes a valid PI Vision
+    \texttt{.pdix} JSON file — in under 5 seconds.
+
+    \vspace{3pt}
+    \begin{itemize}[leftmargin=12pt, itemsep=2pt, topsep=0pt,
+                    label={\textcolor{Teal}{\small$\blacktriangleright$}}]
+      \item No external dependencies — any Windows PC
+      \item One call: \texttt{RunMigration()} runs all 9 steps
+      \item Audit mapping + debug log auto-generated
+    \end{itemize}
+  \end{tcolorbox}
+
+\end{minipage}%
+\hspace{\Cgut}%
+% ----- COLUMN 2: The Machine -----
+\begin{minipage}[t]{\Ctwo}%
+\null\nointerlineskip
+  \begin{tcolorbox}[navybox, title={9-Step Migration Pipeline}]
+    \vspace{2pt}
+    \centering
+    \begin{tikzpicture}[
+      node distance=2pt,
+      baseline=(current bounding box.north),
+      % Compact step nodes — two-line with indented description
+      stepnode/.style={
+        rectangle, rounded corners=3pt,
+        text width=0.84\linewidth,
+        align=flush left,
+        minimum height=16pt,
+        inner xsep=8pt, inner ysep=2pt,
+        font=\small
+      },
+      phasebar/.style={
+        rectangle, rounded corners=3pt,
+        text width=0.84\linewidth,
+        align=center,
+        minimum height=13pt,
+        inner xsep=5pt, inner ysep=2pt,
+        font=\small\bfseries,
+        text=White
+      },
+      arr/.style={-Stealth, line width=1.5pt, color=Teal!70}
+    ]
+
+      % ====== PHASE 1: INGESTION ======
+      \node[phasebar, fill=NavyMid] (ph1)
+        {PHASE 1 \textemdash\ INGESTION};
+
+      \node[stepnode, fill=NavyLight, draw=NavyMid, line width=0.8pt,
+            below=of ph1] (s1)
+        {\textbf{1.}\enspace\texttt{ReadHtmFile()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Load .htm source file from disk}};
+
+      \node[stepnode, fill=NavyLight, draw=NavyMid, line width=0.8pt,
+            below=2pt of s1] (s2)
+        {\textbf{2.}\enspace\texttt{PreParseBehaviors()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Scan raw HTML for element types before DOM}};
+
+      \draw[arr] (s1.south) -- (s2.north);
+
+      % ====== PHASE 2: PROCESSING ======
+      \node[phasebar, fill=TealDeep, below=5pt of s2] (ph2)
+        {PHASE 2 \textemdash\ PROCESSING};
+      \draw[arr] (s2.south) -- (ph2.north);
+
+      \node[stepnode, fill=TealLight, draw=Teal, line width=0.8pt,
+            below=of ph2] (s3)
+        {\textbf{3.}\enspace\texttt{LoadHtmlDom()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Build MSHTML DOM tree in memory}};
+
+      \node[stepnode, fill=TealLight, draw=Teal, line width=0.8pt,
+            below=2pt of s3] (s4)
+        {\textbf{4.}\enspace\texttt{ParseScreenDom()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Extract canvas size and background colour}};
+
+      \node[stepnode, fill=TealLight, draw=Teal, line width=0.8pt,
+            below=2pt of s4] (s5)
+        {\textbf{5.}\enspace\texttt{CalculateScaleRatio()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Compute HTM $\to$ PDIX coordinate transform}};
+
+      \node[stepnode, fill=TealLight, draw=Teal, line width=0.8pt,
+            below=2pt of s5] (s6)
+        {\textbf{6.}\enspace\texttt{TraverseFromPage()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Recursive DOM walk with property inheritance}};
+
+      \foreach \a/\b in {s3/s4, s4/s5, s5/s6}
+        \draw[arr] (\a.south) -- (\b.north);
+
+      % ====== PHASE 3: SERIALIZATION ======
+      \node[phasebar, fill=Amber, below=5pt of s6] (ph3)
+        {PHASE 3 \textemdash\ SERIALIZATION};
+      \draw[arr] (s6.south) -- (ph3.north);
+
+      \node[stepnode, fill=AmberLight, draw=Amber, line width=0.8pt,
+            below=of ph3] (s7)
+        {\textbf{7.}\enspace\texttt{WritePdixFileV4()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Assemble symbol array and write .pdix JSON}};
+
+      \node[stepnode, fill=AmberLight, draw=Amber, line width=0.8pt,
+            below=2pt of s7] (s8)
+        {\textbf{8.}\enspace\texttt{WriteMappingFile()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Log HTM element id $\to$ PDIX symbol name}};
+
+      \node[stepnode, fill=CoralLight!45, draw=Steel!45, line width=0.6pt,
+            below=2pt of s8] (s9)
+        {\textbf{9.}\enspace\texttt{WriteDebugLog()}\\
+         \hspace*{9pt}{\footnotesize\color{Steel}Write TreeView log (optional diagnostics)}};
+
+      \foreach \a/\b in {s7/s8, s8/s9}
+        \draw[arr] (\a.south) -- (\b.north);
+
+    \end{tikzpicture}
+  \end{tcolorbox}
+
+\end{minipage}%
+\hspace{\Cgut}%
+% ----- COLUMN 3 -----
+\begin{minipage}[t]{\Cone}%
+\null\nointerlineskip
+  \begin{tcolorbox}[navybox, title={Module Architecture}]
+    \renewcommand{\arraystretch}{1.02}
+    \begin{tabularx}{\linewidth}{@{}>{\bfseries\small\color{NavyMid}}l X@{}}
+      \toprule
+      \rowcolor{NavyLight}
+      Module & \small Responsibility \\
+      \midrule
+      modMain       & \small Entry point, pipeline orchestration \\
+      modFileIO     & \small HTM reading, PDIX/log writing \\
+      modDomParsing & \small DOM loading, canvas extraction \\
+      modTraversal  & \small Recursive tree walk, inheritance \\
+      modConversion & \small Element-to-symbol, JSON assembly \\
+      modHelpers    & \small Colour, format, parse utilities \\
+      modConfig     & \small Canvas constants \& global state \\
+      \bottomrule
+    \end{tabularx}
+  \end{tcolorbox}
+
+  \vspace{2pt}
+
+  \begin{tcolorbox}[tealbox, title={Symbol Types \& Inheritance}]
+    \small\textbf{8 supported PI Vision output types:}
+
+    \vspace{2pt}
+    \renewcommand{\arraystretch}{1.05}
+    \begin{tabular}{@{}ll@{}}
+      {\color{Teal}$\blacktriangleright$}\enspace Polyline     &
+      {\color{Teal}$\blacktriangleright$}\enspace Oval/Ellipse \\
+      {\color{Teal}$\blacktriangleright$}\enspace Line         &
+      {\color{Teal}$\blacktriangleright$}\enspace Polygon      \\
+      {\color{Teal}$\blacktriangleright$}\enspace Rectangle    &
+      {\color{Teal}$\blacktriangleright$}\enspace Arc          \\
+      {\color{Teal}$\blacktriangleright$}\enspace Rounded rect &
+      {\color{Teal}$\blacktriangleright$}\enspace Text label   \\
+    \end{tabular}
+
+    \vspace{3pt}
+    \noindent\textcolor{Teal!30}{\rule{\linewidth}{0.4pt}}
+    \vspace{2pt}
+
+    \small\textbf{Property inheritance:} Nested \texttt{<div>}
+    containers propagate \texttt{fill}, \texttt{stroke},
+    \texttt{strokeWidth}, \texttt{points} — leaf elements override
+    only what they explicitly define.
+
+    \vspace{2pt}
+    {\footnotesize\color{Steel}
+      All types support coordinate transformation to PDIX space.}
+  \end{tcolorbox}
+
+  \vspace{2pt}
+
+  \begin{tcolorbox}[amberbox, title={Smart Type Detection — v4.2}]
+    \small\textbf{Dual-strategy} element classification:
+
+    \vspace{2pt}
+    \begin{enumerate}[leftmargin=13pt, itemsep=1pt, topsep=0pt,
+                      label={\textcolor{Amber}{\bfseries\arabic*.}}]
+      \item \textbf{BEHAVIOR token} — raw HTML scan
+            \emph{before} DOM construction
+      \item \textbf{Id-prefix fallback} — Honeywell naming:
+            \texttt{polyline008}, \texttt{rect017}\ldots
+    \end{enumerate}
+
+    \vspace{3pt}
+    \noindent\textcolor{Amber!35}{\rule{\linewidth}{0.4pt}}
+    \vspace{3pt}
+
+    % Evidence: large numerals readable from distance
+    \arrayrulecolor{Amber!30}
+    \renewcommand{\arraystretch}{1.3}
+    \setlength{\tabcolsep}{5pt}
+    \begin{tabular}{@{}l r@{\hspace{14pt}}|@{\hspace{8pt}}r@{}}
+      & {\footnotesize\bfseries\color{Coral}v3 — Before}
+      & {\footnotesize\bfseries\color{Teal}v4.2 — After} \\
+      \hline
+      {\footnotesize\color{Steel}Correct}  &
+        {\large\bfseries\color{Coral}1}    &
+        {\large\bfseries\color{Teal}109}   \\
+      {\footnotesize\color{Steel}Fallback} &
+        {\large\bfseries 217}              &
+        {\large\bfseries 102}              \\
+      {\footnotesize\color{Steel}Skipped}  &
+        {\large\bfseries —}                &
+        {\large\bfseries 27}               \\
+    \end{tabular}
+    \arrayrulecolor{black}
+  \end{tcolorbox}
+
+\end{minipage}
+
+% ======================================================
+%  FOOTER — Teal hairline above mirrors header signal
+% ======================================================
+\vfill
+\begin{tcolorbox}[
+  enhanced, colback=NavyDark, colframe=NavyDark,
+  arc=4pt, boxrule=0pt,
+  borderline north={1.5pt}{0pt}{Teal},
+  left=12pt, right=12pt, top=5pt, bottom=5pt
+]
+  \color{White}
+  \begin{minipage}[c]{0.40\linewidth}
+    {\small\bfseries Technology Stack}\\[2pt]
+    {\footnotesize\color{Steel}
+      Microsoft Excel VBA (.xlsm)\enspace$\cdot$\enspace
+      MSHTML DOM (\texttt{htmlfile} COM)\enspace$\cdot$\enspace
+      Scripting.FileSystemObject\enspace$\cdot$\enspace
+      Scripting.Dictionary}
+  \end{minipage}
+  \hfill
+  \textcolor{Steel}{\rule{0.4pt}{20pt}}
+  \hfill
+  \begin{minipage}[c]{0.22\linewidth}
+    \centering
+    {\small\bfseries Conversion Formats}\\[2pt]
+    {\footnotesize\color{Steel}
+      \textbf{Input:}\enspace Honeywell Experion HTM\\
+      \textbf{Output:}\enspace PI Vision PDIX (JSON)}
+  \end{minipage}
+  \hfill
+  \textcolor{Steel}{\rule{0.4pt}{20pt}}
+  \hfill
+  \begin{minipage}[c]{0.25\linewidth}
+    \raggedleft
+    {\small\bfseries DCS $\rightarrow$ PI Vision Migration Tool}\\[2pt]
+    {\footnotesize\color{Steel}
+      Version 4.2\enspace$\cdot$\enspace May 2026\\
+      Refinery HMI Modernisation Project\\[1pt]
+      \itshape Bc.\ Aliaksandr Baran}
+  \end{minipage}
+\end{tcolorbox}
+
+\egroup  % closes \vbox to \textheight
+
+\end{document}

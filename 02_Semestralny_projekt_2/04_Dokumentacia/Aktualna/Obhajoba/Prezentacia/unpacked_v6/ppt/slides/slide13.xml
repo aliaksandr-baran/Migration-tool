@@ -1,0 +1,748 @@
+<?xml version="1.0" encoding="utf-8"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld name="Slide 16">
+    <p:bg>
+      <p:bgPr>
+        <a:solidFill>
+          <a:srgbClr val="FAFAF9"/>
+        </a:solidFill>
+        <a:effectLst/>
+      </p:bgPr>
+    </p:bg>
+    <p:spTree>
+      <p:nvGrpSpPr>
+        <p:cNvPr id="1" name=""/>
+        <p:cNvGrpSpPr/>
+        <p:nvPr/>
+      </p:nvGrpSpPr>
+      <p:grpSpPr>
+        <a:xfrm>
+          <a:off x="0" y="0"/>
+          <a:ext cx="0" cy="0"/>
+          <a:chOff x="0" y="0"/>
+          <a:chExt cx="0" cy="0"/>
+        </a:xfrm>
+      </p:grpSpPr>
+      <p:sp>
+        <p:nvSpPr>
+          <p:cNvPr id="2" name="Shape 0"/>
+          <p:cNvSpPr/>
+          <p:nvPr/>
+        </p:nvSpPr>
+        <p:spPr>
+          <a:xfrm>
+            <a:off x="0" y="0"/>
+            <a:ext cx="12188952" cy="73152"/>
+          </a:xfrm>
+          <a:prstGeom prst="rect">
+            <a:avLst/>
+          </a:prstGeom>
+          <a:solidFill>
+            <a:srgbClr val="0D9488"/>
+          </a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr/>
+          <a:lstStyle/>
+          <a:p>
+            <a:endParaRPr lang="sk-SK"/>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr>
+          <p:cNvPr id="3" name="Text 1"/>
+          <p:cNvSpPr/>
+          <p:nvPr/>
+        </p:nvSpPr>
+        <p:spPr>
+          <a:xfrm>
+            <a:off x="457200" y="201168"/>
+            <a:ext cx="7315200" cy="292608"/>
+          </a:xfrm>
+          <a:prstGeom prst="rect">
+            <a:avLst/>
+          </a:prstGeom>
+          <a:noFill/>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr marL="0" indent="0">
+              <a:buNone/>
+            </a:pPr>
+            <a:r>
+              <a:rPr lang="en-US" sz="1000" b="1" dirty="0">
+                <a:solidFill>
+                  <a:srgbClr val="0D9488"/>
+                </a:solidFill>
+                <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+                <a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+                <a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+              </a:rPr>
+              <a:t>THE TOOL  ·  CODE &amp; DEPLOY</a:t>
+            </a:r>
+            <a:endParaRPr lang="en-US" sz="1000" dirty="0"/>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr>
+          <p:cNvPr id="4" name="Text 2"/>
+          <p:cNvSpPr/>
+          <p:nvPr/>
+        </p:nvSpPr>
+        <p:spPr>
+          <a:xfrm>
+            <a:off x="457200" y="6473952"/>
+            <a:ext cx="6400800" cy="292608"/>
+          </a:xfrm>
+          <a:prstGeom prst="rect">
+            <a:avLst/>
+          </a:prstGeom>
+          <a:noFill/>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr marL="0" indent="0">
+              <a:buNone/>
+            </a:pPr>
+            <a:r>
+              <a:rPr lang="en-US" sz="900" dirty="0">
+                <a:solidFill>
+                  <a:srgbClr val="64748B"/>
+                </a:solidFill>
+                <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+                <a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+                <a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+              </a:rPr>
+              <a:t>HTM → PDIX  ·  Refinery Automation</a:t>
+            </a:r>
+            <a:endParaRPr lang="en-US" sz="900" dirty="0"/>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr>
+          <p:cNvPr id="5" name="Text 3"/>
+          <p:cNvSpPr/>
+          <p:nvPr/>
+        </p:nvSpPr>
+        <p:spPr>
+          <a:xfrm>
+            <a:off x="10817352" y="6473952"/>
+            <a:ext cx="914400" cy="292608"/>
+          </a:xfrm>
+          <a:prstGeom prst="rect">
+            <a:avLst/>
+          </a:prstGeom>
+          <a:noFill/>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr marL="0" indent="0" algn="r">
+              <a:buNone/>
+            </a:pPr>
+            <a:fld id="{713E5126-76DA-4CE7-A370-64210556EDE5}" type="slidenum">
+              <a:rPr lang="en-US" sz="900" dirty="0">
+                <a:solidFill>
+                  <a:srgbClr val="64748B"/>
+                </a:solidFill>
+                <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+                <a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+                <a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+              </a:rPr>
+              <a:t>13</a:t>
+            </a:fld>
+            <a:endParaRPr lang="en-US" sz="900" dirty="0"/>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr>
+          <p:cNvPr id="6" name="Text 4"/>
+          <p:cNvSpPr/>
+          <p:nvPr/>
+        </p:nvSpPr>
+        <p:spPr>
+          <a:xfrm>
+            <a:off x="457200" y="594360"/>
+            <a:ext cx="11247120" cy="777240"/>
+          </a:xfrm>
+          <a:prstGeom prst="rect">
+            <a:avLst/>
+          </a:prstGeom>
+          <a:noFill/>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr marL="0" indent="0">
+              <a:buNone/>
+            </a:pPr>
+            <a:r>
+              <a:rPr lang="en-US" sz="3400" b="1" dirty="0">
+                <a:solidFill>
+                  <a:srgbClr val="0A1929"/>
+                </a:solidFill>
+                <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+                <a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+                <a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+              </a:rPr>
+              <a:t>Three VBA modules in one Excel file</a:t>
+            </a:r>
+            <a:endParaRPr lang="en-US" sz="3400" dirty="0"/>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr>
+          <p:cNvPr id="7" name="Text 5"/>
+          <p:cNvSpPr/>
+          <p:nvPr/>
+        </p:nvSpPr>
+        <p:spPr>
+          <a:xfrm>
+            <a:off x="457200" y="1325880"/>
+            <a:ext cx="11247120" cy="384048"/>
+          </a:xfrm>
+          <a:prstGeom prst="rect">
+            <a:avLst/>
+          </a:prstGeom>
+          <a:noFill/>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p>
+            <a:pPr marL="0" indent="0">
+              <a:buNone/>
+            </a:pPr>
+            <a:r>
+              <a:rPr lang="en-US" sz="1500" i="1" dirty="0">
+                <a:solidFill>
+                  <a:srgbClr val="64748B"/>
+                </a:solidFill>
+                <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+                <a:ea typeface="Calibri" pitchFamily="34" charset="-122"/>
+                <a:cs typeface="Calibri" pitchFamily="34" charset="-120"/>
+              </a:rPr>
+              <a:t>Deploys as a single .xlsm — no installation required</a:t>
+            </a:r>
+            <a:endParaRPr lang="en-US" sz="1500" dirty="0"/>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      >
+      <!-- Step 1 -->
+      >
+      >
+      <!-- Step 2 -->
+      >
+      >
+      <!-- Step 3 -->
+      >
+      >
+      <!-- Step 4 -->
+      >
+      >
+      <!-- Step 5 -->
+      >
+      >
+      <!-- Step 6 -->
+      >
+      >
+      <!-- Step 7 -->
+      >
+      >
+      <!-- Step 8 -->
+      >
+      >
+      <!-- Step 9 -->
+      >
+      >
+      <!-- Step 10 -->
+      >
+      >
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="50" name="mod0_bg"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="1965960"/><a:ext cx="5000000" cy="1143000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="51" name="mod0_strip"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="1965960"/><a:ext cx="64008" cy="1143000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="7C3AED"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="52" name="mod0_name"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="2130960"/><a:ext cx="4700000" cy="457200"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2200" b="1" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="7C3AED"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>modConfig</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="53" name="mod0_desc"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="2665960"/><a:ext cx="4700000" cy="365760"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1200" b="0" i="1" dirty="0">
+              <a:solidFill><a:srgbClr val="64748B"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Reads 4 Excel config sheets  ·  fills global dictionaries</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="54" name="arrow_mod0"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="2728600" y="3108960"/><a:ext cx="457200" cy="128016"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="CBD5E1"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="55" name="mod1_bg"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="3236976"/><a:ext cx="5000000" cy="1143000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="56" name="mod1_strip"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="3236976"/><a:ext cx="64008" cy="1143000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="57" name="mod1_name"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="3401976"/><a:ext cx="4700000" cy="457200"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2200" b="1" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>modInit</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="58" name="mod1_desc"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="3936976"/><a:ext cx="4700000" cy="365760"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1200" b="0" i="1" dirty="0">
+              <a:solidFill><a:srgbClr val="64748B"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Creates dated output folder  ·  builds blank Report.xlsx</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="59" name="arrow_mod1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="2728600" y="4379976"/><a:ext cx="457200" cy="128016"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="CBD5E1"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="60" name="mod2_bg"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="4507992"/><a:ext cx="5000000" cy="1143000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="61" name="mod2_strip"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="457200" y="4507992"/><a:ext cx="64008" cy="1143000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="2563EB"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="62" name="mod2_name"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="4672992"/><a:ext cx="4700000" cy="457200"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2200" b="1" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="2563EB"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>MigrationTool</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="63" name="mod2_desc"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="685800" y="5207992"/><a:ext cx="4700000" cy="365760"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1200" b="0" i="1" dirty="0">
+              <a:solidFill><a:srgbClr val="64748B"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>DOM parse  →  traverse  →  convert  →  emit PDIX</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="64" name="panel_bg"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5600000" y="1965960"/><a:ext cx="6100000" cy="4297680"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0A1929"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="65" name="panel_header"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5600000" y="1965960"/><a:ext cx="6100000" cy="411480"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="132F4C"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="66" name="panel_title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5600000" y="1965960"/><a:ext cx="6100000" cy="411480"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1600" b="1" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="CCFBF1"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>RunMigration()  —  Execution Flow</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="67" name="circle1"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5800000" y="2461290"/><a:ext cx="480000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2000" b="1" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>1</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="68" name="step1_label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="6440000" y="2461290"/><a:ext cx="5200000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1500" b="0" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Load config  ·  init output folder</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="69" name="circle2"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5800000" y="3108990"/><a:ext cx="480000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2000" b="1" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>2</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="70" name="step2_label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="6440000" y="3108990"/><a:ext cx="5200000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1500" b="0" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Open file dialog  —  pick HTM source</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="71" name="circle3"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5800000" y="3756690"/><a:ext cx="480000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2000" b="1" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>3</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="72" name="step3_label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="6440000" y="3756690"/><a:ext cx="5200000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1500" b="0" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Read HTM (CP-1250)  ·  Pre-parse BEHAVIOR types</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="73" name="circle4"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5800000" y="4404390"/><a:ext cx="480000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2000" b="1" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>4</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="74" name="step4_label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="6440000" y="4404390"/><a:ext cx="5200000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1500" b="0" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Build MSHTML DOM  ·  read canvas size</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="75" name="circle5"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5800000" y="5052090"/><a:ext cx="480000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2000" b="1" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>5</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="76" name="step5_label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="6440000" y="5052090"/><a:ext cx="5200000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1500" b="0" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Traverse all DIVs  →  write .pdix (UTF-8 JSON)</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="77" name="circle6"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="5800000" y="5699790"/><a:ext cx="480000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>
+          <a:solidFill><a:srgbClr val="0D9488"/></a:solidFill>
+          <a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="2000" b="1" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>6</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="78" name="step6_label"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="6440000" y="5699790"/><a:ext cx="5200000" cy="480000"/></a:xfrm>
+          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+          <a:noFill/><a:ln/>
+        </p:spPr>
+        <p:txBody>
+          <a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>
+          <a:lstStyle/>
+          <a:p><a:pPr marL="0" indent="0" algn="l"><a:buNone/></a:pPr>
+            <a:r><a:rPr lang="en-US" sz="1500" b="0" i="0" dirty="0">
+              <a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>
+              <a:latin typeface="Calibri" pitchFamily="34" charset="0"/>
+            </a:rPr><a:t>Flush tracking sheets  ·  save Report.xlsx</a:t></a:r>
+          </a:p>
+        </p:txBody>
+      </p:sp>
+    </p:spTree>
+  </p:cSld>
+  <p:clrMapOvr>
+    <a:masterClrMapping/>
+  </p:clrMapOvr>
+</p:sld>

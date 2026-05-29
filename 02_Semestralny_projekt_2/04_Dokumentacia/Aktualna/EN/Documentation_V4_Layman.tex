@@ -1,0 +1,470 @@
+% ============================================================
+%  Migration Tool - The Friendly Guide
+%  Written for everyone, not just programmers
+%  Compile: pdfLaTeX (Overleaf default), 2x for TOC
+% ============================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\IfFileExists{lmodern.sty}{\usepackage{lmodern}}{}
+\usepackage{geometry}
+\geometry{top=2.4cm,bottom=2.4cm,left=2.6cm,right=2.6cm}
+
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc,decorations.pathreplacing}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,urlcolor=blue!60!black,
+            pdftitle={Migration Tool - The Friendly Guide},
+            pdfauthor={Migration Team}}
+\usepackage{fancyhdr}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+
+\definecolor{boxBlue}    {RGB}{230,240,255}
+\definecolor{boxYellow}  {RGB}{255,250,220}
+\definecolor{boxGreen}   {RGB}{235,250,235}
+\definecolor{boxOrange}  {RGB}{255,245,225}
+\definecolor{boxLavender}{RGB}{245,235,255}
+\definecolor{statMig}    {RGB}{220,245,220}
+\definecolor{statUns}    {RGB}{255,245,220}
+\definecolor{statSkp}    {RGB}{255,235,200}
+\definecolor{statErr}    {RGB}{255,220,220}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Migration Tool -- Friendly Guide}
+\fancyhead[R]{\small \thepage}
+\fancyfoot[C]{\small Plain-English Documentation $\cdot$ 2026}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\title{\textbf{The Friendly Guide to the Migration Tool} \\[0.4em]
+       \large Moving Refinery Screens from the Old System to the New One \\[0.3em]
+       \large \textcolor{blue!60!black}{\textbf{No technical background needed}}}
+\author{For operators, supervisors, and anyone curious}
+\date{May 2026}
+
+\begin{document}
+\maketitle
+\thispagestyle{empty}
+
+\vspace{1em}
+\begin{tcolorbox}[colback=boxBlue,colframe=blue!50!black,
+                  title=\textbf{Who is this guide for?}]
+You're reading this if you've ever heard somebody say
+\emph{``we're migrating from Honeywell to PI Vision''} and wondered
+what's actually happening, or if you'll be the person clicking the
+button to make it happen. No experience with programming or computer
+graphics is assumed. We'll explain everything as we go.
+\end{tcolorbox}
+
+\vspace{0.5em}
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{The Story}
+% ============================================================
+
+The refinery has hundreds of \textbf{operator screens} -- the diagrams
+on control room monitors that show pipes, tanks, valves, pumps, and
+live readings of pressure, temperature, and flow. Operators stare at
+these screens all day. They are how the plant is run.
+
+Today these screens live in a Honeywell system called \textbf{Experion
+DCS}. The plant is moving to a new system called \textbf{PI Vision}.
+The screens themselves need to come along, but the two systems don't
+speak the same language. So somebody has to translate.
+
+Doing it by hand would take a person \textbf{several days per screen},
+times hundreds of screens. That's a year of mind-numbing
+copy-and-paste with plenty of room for mistakes. So instead we wrote
+a tool that does it automatically. That tool is what this guide is
+about.
+
+% ============================================================
+\section{What the Tool Does, in One Picture}
+% ============================================================
+
+\begin{center}
+\begin{tikzpicture}[
+    node distance=8mm and 12mm,
+    box/.style={draw, rounded corners=3pt, minimum width=36mm,
+                minimum height=14mm, font=\small, align=center},
+    inp/.style={fill=blue!12},
+    tool/.style={fill=purple!15, minimum width=30mm},
+    outbox/.style={fill=green!15},
+    arr/.style={-Stealth, very thick}
+]
+\node[box, inp]                    (htm)   {The OLD screen \\ \footnotesize{(\texttt{FCC3112.htm})}};
+\node[box, tool, right=of htm]     (tool)  {Migration \\ Tool};
+\node[box, outbox,above right=of tool, xshift=4mm]
+                                   (pdix)  {The NEW screen \\ \footnotesize{(\texttt{FCC3112.pdix})}};
+\node[box, outbox,below right=of tool, xshift=4mm]
+                                   (rep)   {A report telling you \\ \footnotesize{what worked, what didn't}};
+
+\draw[arr] (htm)  -- (tool);
+\draw[arr] (tool) -- (pdix);
+\draw[arr] (tool) -- (rep);
+\end{tikzpicture}
+\end{center}
+
+You give it the old screen file. It gives you back two things:
+
+\begin{enumerate}[leftmargin=*]
+  \item the same screen, rewritten in the language PI Vision speaks
+  \item a checklist showing which parts were translated cleanly and
+        which need a human to look at them
+\end{enumerate}
+
+That's it. The hard part is the translation; the report is the safety
+net.
+
+% ============================================================
+\section{Why It's Tricky}
+% ============================================================
+
+Imagine somebody hands you a recipe written in Slovak and asks you to
+translate it to English. Easy enough -- if your Slovak is good. But:
+
+\begin{itemize}[leftmargin=*]
+  \item Some words have no direct English equivalent.
+  \item The Slovak version uses some \emph{shorthand} only the original
+        chef understands.
+  \item The recipe references kitchen tools by serial numbers that
+        don't exist in the new kitchen.
+  \item And there are 500 of these recipes, all slightly different.
+\end{itemize}
+
+That's roughly what's going on here. The old screen format has a
+quirky proprietary syntax. Most things translate cleanly. A few
+things don't, and a couple of things are downright \emph{weird} and
+need a human eye. The tool's job is to translate everything it
+\emph{can}, and to clearly mark everything it \emph{can't}.
+
+% ============================================================
+\section{What's Inside the Magic Box}
+% ============================================================
+
+You don't need this section to use the tool. But if you're curious
+why somebody might call this work ``non-trivial,'' here's the gist.
+
+The old screen is a giant nested structure -- think of those Russian
+\emph{matryoshka} dolls. There's a big container holding smaller
+containers holding even smaller ones, all the way down to individual
+shapes (a line, a rectangle, a number readout).
+
+\begin{center}
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners=2pt, font=\small},
+    container/.style={draw, dashed, rounded corners=4pt, font=\footnotesize\itshape, inner sep=8pt}
+]
+\node[container, label=above:{Whole screen}] (whole) {
+  \begin{tikzpicture}
+    \node[container, label=above:{Reactor area}] {
+      \begin{tikzpicture}
+        \node[box, fill=green!15] (a) {pipe};
+        \node[box, fill=green!15, right=2mm of a] (b) {valve};
+        \node[box, fill=green!15, right=2mm of b] (c) {temperature};
+      \end{tikzpicture}
+    };
+  \end{tikzpicture}
+};
+\end{tikzpicture}
+\end{center}
+
+The tool walks this whole tree from the outside in. For each
+container, it remembers the rules that apply to its contents (e.g.\
+``everything in this group is rotated 15 degrees and colored red'').
+For each actual shape -- the leaves of the tree -- it converts the
+shape into the new format and adds it to the output file. Containers
+themselves don't appear in the output; they only pass instructions
+down to the things inside them.
+
+\begin{tcolorbox}[colback=boxYellow,colframe=yellow!60!black,
+                  title=\textbf{Why this matters}]
+This ``walk the tree'' approach is the reason the tool can handle
+screens nobody anticipated. It doesn't need a list of every shape
+combination -- it just keeps applying the rules of containment until
+it reaches the actual shapes.
+\end{tcolorbox}
+
+% ============================================================
+\section{Configuration: the Settings Sheets}
+% ============================================================
+
+The tool needs to know a few things about your specific refinery to
+do a good job. Rather than hard-coding these into the program (where
+only a programmer could change them), they live in four ordinary
+\textbf{Excel sheets} that you can open and edit.
+
+The four sheets are inside the same Excel file as the tool itself
+(\texttt{Experion.xlsm}). They are:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Sheet} & \textbf{What it holds} \\ \midrule
+\texttt{Inputs}  & A list of settings: text size, the prefix for tag
+                   names (\texttt{\textbackslash\textbackslash spi\_vds\textbackslash}),
+                   default colors. The basics. \\
+\addlinespace
+\texttt{Screens} & A directory: each old screen ID (like
+                   \texttt{FCC3112}) paired with its human-readable
+                   name (``FCC -- 13R103 AND 13R101''). The new system
+                   uses these readable names. \\
+\addlinespace
+\texttt{Styles}  & Defaults for visual properties: what color text
+                   should be if nobody specifies, how shapes inherit
+                   their parents' size, etc. \\
+\addlinespace
+\texttt{HDX}     & Defaults for Honeywell's own properties:
+                   \texttt{LineColor}, \texttt{FillColor}, valve
+                   states. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Want to change the default line color?} Open the
+\texttt{HDX} sheet, find the \texttt{LineColor} row, change column
+\textbf{B}, save. Done. No programmer needed.
+
+% ============================================================
+\section{What You Actually Do}
+% ============================================================
+
+\subsection*{One time -- when somebody first sets it up}
+
+\begin{enumerate}[leftmargin=*]
+  \item Open the \texttt{Experion.xlsm} file in Excel.
+  \item Press \texttt{Alt+F11}. A second window opens (the editor).
+  \item Three small files (\texttt{modConfig.bas}, \texttt{modInit\_V4.bas},
+        \texttt{MigrationTool\_V4\_FULL.bas}) need to be loaded into
+        this editor. The IT person doing the setup will follow the
+        technical guide for the exact clicks.
+  \item Save and close.
+\end{enumerate}
+
+\subsection*{Every time you migrate a screen}
+
+\begin{tcolorbox}[colback=boxGreen,colframe=green!50!black,
+                  title=\textbf{Five clicks}]
+\begin{enumerate}[leftmargin=*]
+  \item Open \texttt{Experion.xlsm} in Excel.
+  \item Press \texttt{Alt+F8}.
+  \item Choose \texttt{RunMigration} and click \textbf{Run}.
+  \item Pick the old screen file (\texttt{.htm}) when asked.
+  \item Wait. A status bar at the bottom counts up while it works.
+\end{enumerate}
+That's it. When done, a popup tells you where the new files are.
+\end{tcolorbox}
+
+\subsection*{Where the new files appear}
+
+Wherever the old \texttt{.htm} file lives, the tool creates a new
+folder right next to it called something like
+\texttt{Output\_Migration\_2026-05-07}. (The date is today's date, so
+you can run it many times and never overwrite older results.)
+
+Inside that folder you'll find two files:
+
+\begin{itemize}[leftmargin=*]
+  \item \textbf{The translated screen} (\texttt{FCC3112.pdix}) -- this
+        is what gets uploaded into PI Vision.
+  \item \textbf{The audit report} (\texttt{FCC3112\_Report.xlsx}) --
+        this is what tells you whether the translation was clean.
+\end{itemize}
+
+% ============================================================
+\section{Reading the Audit Report}
+% ============================================================
+
+The report has four worksheets. You should look at them in order.
+
+\subsection{Summary -- the elevator pitch}
+
+This is the first thing you see. It tells you, at a glance:
+
+\begin{itemize}[leftmargin=*]
+  \item How many shapes were on the original screen
+  \item How many came across cleanly
+  \item How many had problems
+  \item A single percentage: the \emph{migration rate}
+\end{itemize}
+
+\textbf{Rule of thumb:} above 95\,\% means the screen is essentially
+done. Between 80 and 95\,\% means a few pieces need attention. Below
+80\,\% means somebody needs to look hard at the source screen --
+something unusual is going on.
+
+\subsection{Errors -- the to-do list}
+
+Only the problem cases. Each row tells you which shape had trouble
+and why. Three flavors of trouble:
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\cellcolor{statUns}\textbf{UNSUPPORTED} &
+   The tool doesn't know how to translate this kind of shape yet.
+   Common for fancy custom valves. \emph{Action:} a programmer
+   may need to teach it. \\
+\addlinespace
+\cellcolor{statSkp}\textbf{SKIPPED} &
+   The shape was malformed in the original (e.g.\ a line with only
+   one endpoint). \emph{Action:} go fix the original screen, or
+   accept that this shape was junk anyway. \\
+\addlinespace
+\cellcolor{statErr}\textbf{ERROR} &
+   Something unexpected blew up while processing this shape. Rare.
+   \emph{Action:} let the development team know -- it's likely a
+   bug. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Mapping -- the receipt}
+
+Every shape on the screen with what happened to it. Useful for
+auditors and for the engineer who later has to wire up the live data
+in PI Vision: column F shows the data tag (e.g.\ \texttt{TIC101.PV})
+that each readout was originally connected to.
+
+\subsection{TreeView -- the X-ray}
+
+The complete inner structure of the original screen. Most users
+never need this. It's there for the rare moments when a shape ends
+up in the wrong place in PI Vision and somebody has to figure out
+why. It shows where every shape was nested, what color, what
+rotation, etc.
+
+% ============================================================
+\section{Common Questions}
+% ============================================================
+
+\begin{tcolorbox}[colback=boxLavender,colframe=purple!50!black,breakable,
+                  title=\textbf{``It says 84\,\% migrated. Should I be worried?''}]
+Probably not. 84\,\% means about one in six shapes needs a second
+look. Open the Errors sheet. If most are \texttt{UNSUPPORTED} valves,
+that's expected -- valves often need manual touch-up in PI Vision
+anyway. If most are \texttt{ERROR}, call the development team.
+\end{tcolorbox}
+
+\begin{tcolorbox}[colback=boxLavender,colframe=purple!50!black,breakable,
+                  title=\textbf{``Will running it twice break anything?''}]
+No. The output folder name includes today's date, so a second run
+\emph{today} overwrites today's earlier output, and a run \emph{tomorrow}
+creates a new folder leaving today's results untouched. The original
+\texttt{.htm} file is never modified.
+\end{tcolorbox}
+
+\begin{tcolorbox}[colback=boxLavender,colframe=purple!50!black,breakable,
+                  title=\textbf{``Do the live data connections come across?''}]
+The shapes do. The shapes' positions, sizes, colors -- all there.
+The \emph{live data wiring} (which tag goes to which readout) does
+\textbf{not} come across automatically. That's listed in the Mapping
+sheet so the engineer can wire it up in PI Vision once. This is on
+purpose: doing it automatically would be risky.
+\end{tcolorbox}
+
+\begin{tcolorbox}[colback=boxLavender,colframe=purple!50!black,breakable,
+                  title=\textbf{``How long does one screen take?''}]
+A few seconds. A complex screen with several thousand shapes might
+take ten to thirty seconds. The tool is fast. The bottleneck is
+human review afterwards.
+\end{tcolorbox}
+
+\begin{tcolorbox}[colback=boxLavender,colframe=purple!50!black,breakable,
+                  title=\textbf{``Can I edit the settings myself?''}]
+Yes -- the four sheets (\texttt{Inputs}, \texttt{Screens},
+\texttt{Styles}, \texttt{HDX}) are normal Excel. Edit a value, save,
+re-run. Don't touch the cells you don't recognize, but the named
+parameters in column A are safe to change in column B.
+\end{tcolorbox}
+
+% ============================================================
+\section{When Things Go Wrong}
+% ============================================================
+
+A short triage list. If something else happens, take a screenshot of
+the error popup and send it to the development team.
+
+\begin{center}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{What you see} & \textbf{What to do} \\ \midrule
+\emph{Excel freezes for 30+ seconds} &
+  Be patient. Big screens take time. The status bar at the bottom
+  shows progress. \\
+\addlinespace
+\emph{``Configuration loaded with missing sheet(s)''} &
+  Somebody deleted one of the four config sheets. Restore from
+  backup, or run with defaults (the migration still works). \\
+\addlinespace
+\emph{``Migration error 9: Subscript out of range''} &
+  This was fixed in v4.1. If you see it, you have an old version of
+  the tool. Reinstall the latest. \\
+\addlinespace
+\emph{The output folder is empty} &
+  Something stopped the run partway. Check whether you saw an error
+  popup and dismissed it. Run again. \\
+\addlinespace
+\emph{PI Vision rejects the .pdix file} &
+  Should not happen with v4.2+. If it does, send the .pdix file to
+  the development team. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+% ============================================================
+\section{Glossary}
+% ============================================================
+
+\begin{description}[leftmargin=*,style=nextline]
+  \item[\textbf{Honeywell Experion DCS}]
+    The current control system. Honeywell's flagship product for
+    refineries and chemical plants.
+  \item[\textbf{PI Vision}]
+    The new system the screens are moving to. Made by AVEVA (formerly
+    OSIsoft). It's web-based, which is one reason the migration is
+    happening.
+  \item[\textbf{HTM file}]
+    The format the old screens are saved in. Despite the name, you
+    can't really open these in a normal web browser -- they use
+    proprietary Honeywell extensions.
+  \item[\textbf{PDIX file}]
+    The format the new screens use. It's just text in a structured
+    format that PI Vision can import.
+  \item[\textbf{Tag}]
+    The name of a live data point in the plant -- e.g.\
+    \texttt{TIC101.PV} is the present value of temperature controller
+    101. Tags are how shapes on a screen know what to display.
+  \item[\textbf{Migration}]
+    The whole project of moving from one system to the other,
+    including the screens but also data, alarms, training, etc. This
+    tool only handles screens.
+  \item[\textbf{Macro}]
+    A small program that lives inside an Excel file. Our tool is a
+    macro -- which is why you start it from inside Excel rather than
+    by running a separate application.
+\end{description}
+
+\vspace{1em}
+\begin{tcolorbox}[colback=boxBlue,colframe=blue!50!black,
+                  title=\textbf{Want the technical version?}]
+This guide is the friendly version. There's also a full technical
+documentation file (\texttt{Documentation\_V4\_EN.pdf}) for the
+developers and IT staff who maintain the tool. It covers the same
+material with all the engineering details we deliberately skipped
+here.
+\end{tcolorbox}
+
+\end{document}

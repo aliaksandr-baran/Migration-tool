@@ -1,0 +1,681 @@
+Attribute VB_Name = "modConfig"
+
+Option Explicit
+' Option Explicit — обязательное объявление переменных.
+' Без этой строки VBA создаёт переменные "на лету" при первом использовании,
+' что приводит к опечаткам типа strNamee вместо strName, которые компилятор не ловит.
+
+' ============================================================================
+'  MODULE  : modConfig
+'  PURPOSE : Load default migration parameters from THIS workbook's
+'            sheets. Code lives inside Experion.xlsm so we no longer
+'            open an external file - everything reads ThisWorkbook.
+'  USAGE   : RunMigration() calls LoadConfig() at startup.
+'  VERSION : 4.3 (sheets-in-self)
+'
+'  SHEETS READ
+'  -----------
+'    Inputs   : key-value parameters (col A = name, col B = value)
+'    Screens  : screen lookup (col A = id, col B = SK, col C = EN, col D = use)
+'    Styles   : CSS property defaults + inheritance flags
+'    HDX      : hdxproperties defaults + inheritance flags
+'  CSS sheet is intentionally ignored (it is currently empty).
+' ============================================================================
+'
+' НАЗНАЧЕНИЕ МОДУЛЯ
+' =================
+' modConfig — это "панель настроек" всего инструмента миграции. Здесь:
+'   1. Объявляются глобальные переменные (g_...) — общие "блокноты", куда
+'      пишут одни процедуры и читают другие.
+'   2. Хранятся константы по умолчанию (DEF_...) — используются, если
+'      какой-то параметр не задан в листе Excel.
+'   3. Реализована функция LoadConfig(), которая при старте миграции
+'      читает четыре листа книги Experion.xlsm и заполняет глобальные
+'      переменные значениями оттуда.
+'
+' Главная идея: инженер-пользователь редактирует параметры в листах Excel
+' (понятный интерфейс), а код читает их через этот модуль.
+
+
+' ============================================================================
+'  PUBLIC GLOBALS - read from Inputs sheet
+' ============================================================================
+' БЛОК ОБЪЯВЛЕНИЯ ПУБЛИЧНЫХ ПЕРЕМЕННЫХ (g_... = global).
+' Префикс g_ означает "доступно из любого модуля".
+' Префикс типа (dbl/str/lng/dict/...) — соглашение Hungarian notation.
+
+Public g_dblFontSizeConv       As Double
+' Коэффициент масштабирования размера шрифта при переходе HTM -> PDIX
+
+Public g_dblFontSizeNewLine    As Double
+' Высота новой строки текста (в единицах PI Vision)
+
+Public g_dblValueSpaceRatio    As Double
+' Соотношение для расчёта пространства под текст значения тега
+
+Public g_strPIPrefix           As String
+' Префикс пути к PI-серверу (например, "\\spi_vds\")
+' Используется при формировании DataSource в выводе PDIX
+
+Public g_strUnitPrefixSK       As String
+' Префикс установки на словацком (например, "SFCC")
+
+Public g_strUnitPrefixEN       As String
+' Префикс установки на английском (например, "BFCCU")
+
+Public g_strDefaultLineColor   As String
+' Цвет линии по умолчанию, если ни элемент, ни его родитель не задают свой
+
+Public g_dblOpLoDefault        As Double
+' Нижняя граница диапазона OP (Output) по умолчанию
+
+Public g_dblOpHiDefault        As Double
+' Верхняя граница диапазона OP по умолчанию
+
+Public g_dblBarRngHiDefault    As Double
+' Верхняя граница для гистограмм (по умолчанию 100)
+
+Public g_dblBarRngLoDefault    As Double
+' Нижняя граница для гистограмм (по умолчанию 0)
+
+
+' --- Read from Screens sheet ---
+' СЛОВАРИ описаний экранов: id экрана -> текст описания.
+' Используются для заполнения поля "Name" в выходном PDIX-файле.
+
+Public g_dictScreensSK         As Object   ' lcase(id) -> SK description
+' Ключ — id экрана (в нижнем регистре), значение — описание на словацком
+
+Public g_dictScreensEN         As Object   ' lcase(id) -> EN description
+' То же самое, но на английском (приоритетный язык)
+
+
+' --- Read from Styles sheet (CSS properties) ---
+' СЛОВАРИ свойств CSS: имя свойства -> значение по умолчанию и флаг наследования.
+
+Public g_dictStyleDefault      As Object   ' lcase(prop) -> default value
+' Значение CSS-свойства по умолчанию (используется, если элемент его не задал)
+
+Public g_dictStyleInherit      As Object   ' lcase(prop) -> Boolean
+' True = свойство наследуется от родителя к ребёнку (например, color)
+' False = свойство не наследуется (например, position)
+
+
+' --- Read from HDX sheet (hdxproperties properties) ---
+' СЛОВАРИ свойств HDX (проприетарный атрибут Honeywell).
+' Структура аналогична Styles, но для атрибута hdxproperties.
+
+Public g_dictHdxDefault        As Object   ' lcase(prop) -> default value
+Public g_dictHdxInherit        As Object   ' lcase(prop) -> Boolean
+
+
+' --- Diagnostics ---
+' ДИАГНОСТИЧЕСКИЕ ПЕРЕМЕННЫЕ — записываются в лист Summary в конце миграции.
+
+Public g_blnConfigLoaded       As Boolean
+' True = LoadConfig() отработала успешно
+
+Public g_strConfigSource       As String
+' Полный путь к рабочей книге, откуда взяты настройки
+
+Public g_lngStylesLoaded       As Long
+' Сколько CSS-свойств загружено из листа Styles
+
+Public g_lngHdxLoaded          As Long
+' Сколько HDX-свойств загружено из листа HDX
+
+Public g_lngScreensLoaded      As Long
+' Сколько экранов в словаре Screens
+
+
+' ============================================================================
+'  CONSTANTS - hardcoded fallback used only if a sheet is missing
+' ============================================================================
+' БЛОК КОНСТАНТ "ПОСЛЕДНЯЯ НАДЕЖДА".
+' Эти значения используются ТОЛЬКО если соответствующего листа в книге нет.
+' То есть: инструмент работоспособен даже без файла настроек Excel —
+' тогда применяются эти "запасные" значения.
+
+Private Const DEF_FONT_SIZE_CONV     As Double = 0.386
+' Коэффициент масштабирования шрифта HTM -> PDIX
+
+Private Const DEF_FONT_NEW_LINE      As Double = 4.1
+' Высота новой строки в PDIX
+
+Private Const DEF_VALUE_SPACE_RATIO  As Double = 1.8888
+' Пространство для значения тега в графике
+
+Private Const DEF_PI_PREFIX          As String = "\\spi_vds\"
+' Стандартный PI-сервер заказчика (определено reverse engineering'ом)
+
+Private Const DEF_UNIT_PREFIX_SK     As String = "SFCC"
+' Префикс установки SK по умолчанию
+
+Private Const DEF_UNIT_PREFIX_EN     As String = "BFCCU"
+' Префикс установки EN по умолчанию
+
+Private Const DEF_LINE_COLOR         As String = "#000000"
+' Чёрный цвет линии — стандартный fallback
+
+Private Const DEF_OP_LO              As Double = -6.9
+' Стандартный нижний предел OP
+
+Private Const DEF_OP_HI              As Double = 106.9
+' Стандартный верхний предел OP
+
+Private Const DEF_BAR_HI             As Double = 100
+' 100% — верх гистограммы
+
+Private Const DEF_BAR_LO             As Double = 0
+' 0% — низ гистограммы
+
+
+' ИМЕНА ЛИСТОВ Excel, откуда читаются настройки.
+' Если имя листа в книге изменится — поменять только здесь.
+
+Private Const SHEET_INPUTS           As String = "Inputs"
+Private Const SHEET_SCREENS          As String = "Screens"
+Private Const SHEET_STYLES           As String = "Styles"
+Private Const SHEET_HDX              As String = "HDX"
+
+
+' ============================================================================
+'  PUBLIC ENTRY POINT
+' ============================================================================
+
+' ---------------------------------------------------------------
+'  LoadConfig : read all configuration sheets from THIS workbook.
+'  Each sheet is independent: a missing sheet just means that
+'  category falls back to defaults; the migration still runs.
+' ---------------------------------------------------------------
+' ГЛАВНАЯ ТОЧКА ВХОДА модуля.
+' Вызывается из RunMigration() в самом начале миграции.
+' Читает все четыре листа настроек и заполняет глобальные переменные.
+' Если какого-то листа нет — для его категории берутся значения по умолчанию,
+' и миграция всё равно продолжается (без аварийного выхода).
+
+Public Sub LoadConfig()
+
+    Dim wb           As Workbook       ' Ссылка на текущую книгу (Experion.xlsm)
+    Dim strMissing   As String         ' Накопитель имён отсутствующих листов
+
+    ' --- Шаг 1: установить значения по умолчанию ---
+    ' Сначала ВСЕ переменные заполняются константами DEF_...
+    ' Затем последующие шаги ПЕРЕЗАПИШУТ их значениями из листов (если листы есть)
+    SetDefaults
+
+    ' --- Шаг 2: получить ссылку на текущую книгу ---
+    ' ThisWorkbook = та книга, в которой выполняется этот макрос (Experion.xlsm)
+    Set wb = ThisWorkbook
+    g_strConfigSource = wb.FullName    ' Сохранить путь для отчёта Summary
+
+    ' --- Inputs (key-value parameters) ---
+    ' Чтение листа "Inputs" — простые пары ключ-значение
+    If SheetExists(wb, SHEET_INPUTS) Then
+        ' Лист есть — читаем
+        ReadInputsSheet wb.Worksheets(SHEET_INPUTS)
+    Else
+        ' Листа нет — добавляем его в список отсутствующих
+        strMissing = strMissing & SHEET_INPUTS & " "
+    End If
+
+    ' --- Screens (id -> description lookup) ---
+    ' Чтение листа "Screens" — словарь id экрана -> описание
+    If SheetExists(wb, SHEET_SCREENS) Then
+        ReadScreensSheet wb.Worksheets(SHEET_SCREENS)
+    Else
+        strMissing = strMissing & SHEET_SCREENS & " "
+    End If
+
+    ' --- Styles (CSS property defaults + inheritance) ---
+    ' Чтение листа "Styles" — свойства CSS со значениями по умолчанию
+    ' и флагами наследования
+    If SheetExists(wb, SHEET_STYLES) Then
+        ' Универсальная функция, заполняет ДВА словаря сразу:
+        ' g_dictStyleDefault (значения) и g_dictStyleInherit (флаги наследования)
+        ReadPropSheet wb.Worksheets(SHEET_STYLES), _
+                      g_dictStyleDefault, g_dictStyleInherit
+        ' Запоминаем количество загруженных свойств — для отчёта Summary
+        g_lngStylesLoaded = g_dictStyleDefault.Count
+    Else
+        strMissing = strMissing & SHEET_STYLES & " "
+    End If
+
+    ' --- HDX (hdxproperties defaults + inheritance) ---
+    ' Чтение листа "HDX" — свойства атрибута hdxproperties Honeywell
+    If SheetExists(wb, SHEET_HDX) Then
+        ReadPropSheet wb.Worksheets(SHEET_HDX), _
+                      g_dictHdxDefault, g_dictHdxInherit
+        g_lngHdxLoaded = g_dictHdxDefault.Count
+
+        ' --- HDX may override the default line color if it has rgb() ---
+        ' СПЕЦИАЛЬНАЯ ОБРАБОТКА: если HDX-лист задаёт цвет линии в формате rgb(),
+        ' rgba() или #..., то этим значением переписываем глобальный цвет
+        ' линии по умолчанию. Это позволяет редактировать цвет через Excel.
+        If g_dictHdxDefault.Exists("linecolor") Then
+            Dim strLC As String
+            strLC = CStr(g_dictHdxDefault("linecolor"))    ' Прочитать значение
+            ' Проверка формата: должен быть один из трёх вариантов
+            If LCase(Left(strLC, 4)) = "rgb(" Or _
+               LCase(Left(strLC, 5)) = "rgba(" Or _
+               Left(strLC, 1) = "#" Then
+                g_strDefaultLineColor = strLC    ' Подходит — заменить
+            End If
+        End If
+    Else
+        strMissing = strMissing & SHEET_HDX & " "
+    End If
+
+    ' --- Шаг 3: пометить успешную загрузку ---
+    g_blnConfigLoaded = True
+
+    ' --- Шаг 4: предупредить пользователя, если каких-то листов нет ---
+    ' Это не критическая ошибка — миграция продолжится с defaults,
+    ' но пользователь должен знать, что часть настроек не была прочитана.
+    If strMissing <> "" Then
+        MsgBox "Configuration loaded with missing sheet(s): " & _
+               vbCrLf & strMissing & vbCrLf & vbCrLf & _
+               "Defaults used for those categories.", _
+               vbExclamation, "modConfig"
+    End If
+End Sub
+
+
+' ============================================================================
+'  PRIVATE: SHEET PARSERS
+' ============================================================================
+' БЛОК ПАРСЕРОВ ЛИСТОВ.
+' Каждая функция Private — то есть видна только внутри этого модуля.
+' Каждая отвечает за чтение одного типа листа Excel.
+
+' ---------------------------------------------------------------
+'  ReadInputsSheet : key-value pairs from "Inputs" sheet.
+'    col A = parameter name
+'    col B = default value
+' ---------------------------------------------------------------
+' ЧТЕНИЕ ЛИСТА Inputs.
+' Структура листа:
+'   Строка 1: заголовки (пропускаются)
+'   Строка 2+: колонка A = имя параметра, колонка B = его значение
+'
+' Особенность: имена параметров известны заранее (font size conv, pi prefix...).
+' Парсер использует Select Case для перевода имени в соответствующую
+' глобальную переменную g_...
+
+Private Sub ReadInputsSheet(ByVal sh As Worksheet)
+
+    Dim lngLastRow As Long       ' Номер последней строки с данными
+    Dim lngRow     As Long       ' Текущий номер строки (итератор)
+    Dim strName    As String     ' Имя параметра из колонки A
+    Dim strValue   As String     ' Значение параметра из колонки B
+
+    ' --- Найти последнюю заполненную строку в листе ---
+    lngLastRow = LastRow(sh)
+    ' Если данных меньше двух строк (только заголовок или пусто) — выходим
+    If lngLastRow < 2 Then Exit Sub
+
+    ' --- Цикл по всем строкам данных (начиная со 2й, т.к. 1я — заголовок) ---
+    For lngRow = 2 To lngLastRow
+        ' Прочитать имя параметра из колонки A:
+        '   CStr()         - преобразовать значение ячейки в строку
+        '   Trim()         - убрать пробелы по краям
+        '   LCase()        - привести к нижнему регистру (для регистронезависимого сравнения)
+        strName = LCase(Trim(CStr(sh.Cells(lngRow, 1).Value)))
+        ' Прочитать значение из колонки B (без LCase — значение чувствительно к регистру!)
+        strValue = Trim(CStr(sh.Cells(lngRow, 2).Value))
+
+        ' Если имя пустое — пропустить эту строку и перейти к следующей
+        If strName = "" Then GoTo NextRow
+
+        ' --- РАСПРЕДЕЛЕНИЕ значения в нужную переменную по имени ---
+        Select Case strName
+            Case "font size conv"
+                ' Числовой параметр — проверяем, что значение действительно число
+                If IsNumeric(strValue) Then _
+                    g_dblFontSizeConv = SafeCfgDbl(strValue)
+
+            Case "font size conv new line"
+                If IsNumeric(strValue) Then _
+                    g_dblFontSizeNewLine = SafeCfgDbl(strValue)
+
+            Case "value space ratio"
+                If IsNumeric(strValue) Then _
+                    g_dblValueSpaceRatio = SafeCfgDbl(strValue)
+
+            Case "pi preffix", "pi prefix"
+                ' Принимаем два варианта написания (с опечаткой и без) —
+                ' исторический legacy, нельзя ломать совместимость
+                If strValue <> "" Then g_strPIPrefix = strValue
+
+            Case "unit prefix"
+                If strValue <> "" Then g_strUnitPrefixSK = strValue
+
+            Case "unit prefix en"
+                If strValue <> "" Then g_strUnitPrefixEN = strValue
+
+            Case "line polyg line col def", _
+                 "line polyg line color def", _
+                 "line color def"
+                ' Три варианта одного и того же параметра — legacy compatibility
+                If strValue <> "" Then g_strDefaultLineColor = strValue
+
+            Case "oplolm (not used)", "oplolm"
+                ' Параметр помечен как "not used", но всё равно читаем для совместимости
+                If IsNumeric(strValue) Then _
+                    g_dblOpLoDefault = SafeCfgDbl(strValue)
+
+            Case "ophilm (not used)", "ophilm"
+                If IsNumeric(strValue) Then _
+                    g_dblOpHiDefault = SafeCfgDbl(strValue)
+
+            Case "bar rng hi def (not used)", "bar rng hi def", "bar rng hi"
+                If IsNumeric(strValue) Then _
+                    g_dblBarRngHiDefault = SafeCfgDbl(strValue)
+
+            Case "bar rng lo def (not used)", "bar rng lo def", "bar rng lo"
+                If IsNumeric(strValue) Then _
+                    g_dblBarRngLoDefault = SafeCfgDbl(strValue)
+        End Select
+NextRow:
+        ' Метка для GoTo NextRow выше — означает "пропустить эту строку"
+    Next lngRow
+End Sub
+
+
+' ---------------------------------------------------------------
+'  ReadScreensSheet : id -> SK / EN description.
+'    col A = screen id (e.g. "FCC3112")
+'    col B = description SK
+'    col C = description EN
+' ---------------------------------------------------------------
+' ЧТЕНИЕ ЛИСТА Screens.
+' Этот лист — справочник: для каждого id экрана задано его читаемое
+' название на двух языках. Используется при формировании поля "Name"
+' в выходном PDIX-файле.
+
+Private Sub ReadScreensSheet(ByVal sh As Worksheet)
+
+    Dim lngLastRow As Long
+    Dim lngRow     As Long
+    Dim strId      As String     ' Идентификатор экрана (например, "FCC3112")
+    Dim strSK      As String     ' Описание на словацком
+    Dim strEN      As String     ' Описание на английском
+
+    lngLastRow = LastRow(sh)
+    If lngLastRow < 2 Then Exit Sub
+
+    ' --- Цикл по всем строкам данных ---
+    For lngRow = 2 To lngLastRow
+        ' Прочитать id экрана из колонки A (как есть, без LCase — но Trim для безопасности)
+        strId = Trim(CStr(sh.Cells(lngRow, 1).Value))
+        ' Если id пустой — пропустить строку
+        If strId = "" Then GoTo NextRow
+
+        ' Прочитать описания на двух языках
+        strSK = Trim(CStr(sh.Cells(lngRow, 2).Value))
+        strEN = Trim(CStr(sh.Cells(lngRow, 3).Value))
+
+        ' --- Защита от дубликатов: проверить, что такого ключа ещё нет ---
+        ' Dictionary не позволяет добавить дубликат — будет ошибка.
+        ' Поэтому сначала проверяем .Exists() и только потом .Add()
+        If Not g_dictScreensSK.Exists(LCase(strId)) Then
+            ' Ключ в словаре — id в нижнем регистре (регистронезависимый поиск)
+            g_dictScreensSK.Add LCase(strId), strSK
+            g_dictScreensEN.Add LCase(strId), strEN
+            ' Увеличить счётчик загруженных экранов (для отчёта Summary)
+            g_lngScreensLoaded = g_lngScreensLoaded + 1
+        End If
+NextRow:
+    Next lngRow
+End Sub
+
+
+' ---------------------------------------------------------------
+'  ReadPropSheet : generic reader for Styles / HDX layout.
+'    col A = property name
+'    col B = default value (string, may be "something" or "0")
+'    col C = "x" if inherits by default
+'    col D = "x" if inheritable at all (informational, not used here)
+' ---------------------------------------------------------------
+' УНИВЕРСАЛЬНЫЙ ПАРСЕР листов Styles и HDX.
+' Оба листа имеют одинаковую структуру:
+'   col A: имя свойства (color, fill, linewidth, rotation, ...)
+'   col B: значение по умолчанию
+'   col C: "x" если свойство наследуется от родителя
+'   col D: дополнительный флаг (не используется в текущей версии)
+'
+' Параметры функции — ссылки на ДВА словаря, в которые писать результат.
+' Это позволяет одну и ту же функцию использовать для двух разных листов:
+'   ReadPropSheet(Styles_sheet, g_dictStyleDefault, g_dictStyleInherit)
+'   ReadPropSheet(HDX_sheet,    g_dictHdxDefault,   g_dictHdxInherit)
+
+Private Sub ReadPropSheet(ByVal sh As Worksheet, _
+                           ByVal dictDef As Object, _
+                           ByVal dictInh As Object)
+
+    Dim lngLastRow As Long
+    Dim lngRow     As Long
+    Dim strName    As String     ' Имя свойства (color, fill, ...)
+    Dim strDef     As String     ' Значение по умолчанию
+    Dim strInh     As String     ' Флаг наследования ("x" или "")
+
+    lngLastRow = LastRow(sh)
+    If lngLastRow < 2 Then Exit Sub
+
+    ' --- Цикл по строкам данных ---
+    For lngRow = 2 To lngLastRow
+        ' Sheets in user's file have leading-space artefacts in col A
+        ' (В файле пользователя в колонке A могут быть лишние пробелы — фиксим через Trim)
+        strName = LCase(Trim(CStr(sh.Cells(lngRow, 1).Value)))
+
+        ' Пропускаем пустые строки и заголовки с текстом "styles"
+        If strName = "" Or strName = "styles" Then GoTo NextRow
+
+        ' Прочитать значение по умолчанию и флаг наследования
+        strDef = Trim(CStr(sh.Cells(lngRow, 2).Value))
+        ' Флаг наследования: "x" в колонке C означает "наследуется"
+        strInh = LCase(Trim(CStr(sh.Cells(lngRow, 3).Value)))
+
+        ' Защита от дубликатов
+        If Not dictDef.Exists(strName) Then
+            ' Записать значение и флаг в два соответствующих словаря
+            dictDef.Add strName, strDef
+            ' Сравнение strInh = "x" возвращает True/False — это и записываем
+            dictInh.Add strName, (strInh = "x")
+        End If
+NextRow:
+    Next lngRow
+End Sub
+
+
+' ============================================================================
+'  PUBLIC HELPERS (used by migration code to query config)
+' ============================================================================
+' БЛОК ПУБЛИЧНЫХ ХЕЛПЕРОВ.
+' Эти функции вызываются из MigrationTool_V4_FULL.txt для получения
+' информации из словарей настроек.
+
+' ---------------------------------------------------------------
+'  LookupScreenDescription : screen id -> EN description (or SK fallback,
+'                            or the id itself if not found).
+'  Used when building the PDIX "Name" field.
+' ---------------------------------------------------------------
+' ФУНКЦИЯ ПОИСКА ОПИСАНИЯ ЭКРАНА.
+' По id экрана возвращает читаемое описание.
+' Приоритет: английский -> словацкий -> сам id (если в словаре ничего нет).
+
+Public Function LookupScreenDescription(ByVal strId As String) As String
+
+    Dim strKey As String
+    ' Нормализация ключа: trim + нижний регистр
+    strKey = LCase(Trim(strId))
+
+    ' --- Защита от случая, когда словарь ещё не инициализирован ---
+    If g_dictScreensEN Is Nothing Then
+        LookupScreenDescription = strId    ' Вернуть исходный id как fallback
+        Exit Function
+    End If
+
+    ' --- Шаг 1: попытаться найти английское описание ---
+    If g_dictScreensEN.Exists(strKey) Then
+        ' Ключ есть. Проверяем, что значение не пустое
+        If CStr(g_dictScreensEN(strKey)) <> "" Then
+            LookupScreenDescription = CStr(g_dictScreensEN(strKey))
+            Exit Function    ' Нашли — выходим
+        End If
+    End If
+
+    ' --- Шаг 2: если EN нет, пробуем SK ---
+    If g_dictScreensSK.Exists(strKey) Then
+        If CStr(g_dictScreensSK(strKey)) <> "" Then
+            LookupScreenDescription = CStr(g_dictScreensSK(strKey))
+            Exit Function
+        End If
+    End If
+
+    ' --- Шаг 3: вообще ничего не нашли — возвращаем сам id ---
+    LookupScreenDescription = strId
+End Function
+
+
+' ---------------------------------------------------------------
+'  HdxInherits : True if HDX property cascades from parent to child.
+'                Used by MergeProperties() in the main module.
+' ---------------------------------------------------------------
+' ФУНКЦИЯ ПРОВЕРКИ: наследуется ли данное HDX-свойство.
+' Вызывается из MergeProperties() при обходе дерева DOM, когда нужно
+' решить, передавать ли свойство от родителя ребёнку.
+
+Public Function HdxInherits(ByVal strProp As String) As Boolean
+    Dim strKey As String
+    ' Если словарь не инициализирован — вернуть False (по умолчанию VBA)
+    If g_dictHdxInherit Is Nothing Then Exit Function
+    ' Нормализация ключа
+    strKey = LCase(Trim(strProp))
+    ' Поиск в словаре
+    If g_dictHdxInherit.Exists(strKey) Then
+        ' CBool() гарантирует Boolean (на случай, если в словаре строка)
+        HdxInherits = CBool(g_dictHdxInherit(strKey))
+    End If
+End Function
+
+
+' ---------------------------------------------------------------
+'  StyleInherits : same as HdxInherits but for CSS Styles sheet.
+' ---------------------------------------------------------------
+' АНАЛОГИЧНАЯ функция для CSS-свойств. Логика идентична HdxInherits.
+Public Function StyleInherits(ByVal strProp As String) As Boolean
+    Dim strKey As String
+    If g_dictStyleInherit Is Nothing Then Exit Function
+    strKey = LCase(Trim(strProp))
+    If g_dictStyleInherit.Exists(strKey) Then
+        StyleInherits = CBool(g_dictStyleInherit(strKey))
+    End If
+End Function
+
+
+' ============================================================================
+'  PRIVATE UTILITIES
+' ============================================================================
+' БЛОК ПРИВАТНЫХ УТИЛИТ. Используются только внутри этого модуля.
+
+' --- Установка значений по умолчанию для ВСЕХ глобальных переменных ---
+' Вызывается в самом начале LoadConfig(), до чтения листов.
+Private Sub SetDefaults()
+
+    ' Числовые параметры — из констант DEF_...
+    g_dblFontSizeConv = DEF_FONT_SIZE_CONV
+    g_dblFontSizeNewLine = DEF_FONT_NEW_LINE
+    g_dblValueSpaceRatio = DEF_VALUE_SPACE_RATIO
+
+    ' Строковые параметры
+    g_strPIPrefix = DEF_PI_PREFIX
+    g_strUnitPrefixSK = DEF_UNIT_PREFIX_SK
+    g_strUnitPrefixEN = DEF_UNIT_PREFIX_EN
+    g_strDefaultLineColor = DEF_LINE_COLOR
+
+    ' Диапазоны OP и Bar
+    g_dblOpLoDefault = DEF_OP_LO
+    g_dblOpHiDefault = DEF_OP_HI
+    g_dblBarRngHiDefault = DEF_BAR_HI
+    g_dblBarRngLoDefault = DEF_BAR_LO
+
+    ' --- Создать ШЕСТЬ пустых словарей через хелпер NewDict() ---
+    ' NewDict() создаёт Dictionary с регистронезависимым сравнением.
+    Set g_dictScreensSK = NewDict()
+    Set g_dictScreensEN = NewDict()
+    Set g_dictStyleDefault = NewDict()
+    Set g_dictStyleInherit = NewDict()
+    Set g_dictHdxDefault = NewDict()
+    Set g_dictHdxInherit = NewDict()
+
+    ' --- Обнулить диагностические счётчики ---
+    g_lngStylesLoaded = 0
+    g_lngHdxLoaded = 0
+    g_lngScreensLoaded = 0
+    g_blnConfigLoaded = False
+    g_strConfigSource = "(defaults)"   ' Маркер: настройки взяты из defaults
+End Sub
+
+
+' --- Фабрика для создания нового Dictionary с регистронезависимым сравнением ---
+' Scripting.Dictionary по умолчанию чувствителен к регистру: "Color" != "color".
+' Установка CompareMode = 1 (TextCompare) делает сравнение нечувствительным:
+' "Color" == "color" == "COLOR".
+Private Function NewDict() As Object
+    Dim d As Object
+    Set d = CreateObject("Scripting.Dictionary")
+    d.CompareMode = 1                         ' TextCompare = регистронезависимый
+    Set NewDict = d
+End Function
+
+
+' --- Проверка существования листа в книге ---
+' Стандартный приём VBA: попытаться получить лист, и если возникла ошибка —
+' значит, листа нет. Без On Error Resume Next код бы прервался с runtime error.
+Private Function SheetExists(ByVal wb As Workbook, _
+                              ByVal strName As String) As Boolean
+
+    Dim sh As Worksheet
+    On Error Resume Next                ' Включить тихую обработку ошибок
+    Set sh = wb.Worksheets(strName)     ' Попытаться получить лист
+    On Error GoTo 0                     ' Выключить тихую обработку
+    ' Если sh присвоился — лист есть; иначе sh = Nothing
+    SheetExists = (Not sh Is Nothing)
+End Function
+
+
+' --- Определение последней строки данных в листе ---
+' Идиома Excel VBA: спуститься от самой последней ячейки колонки A вверх,
+' пока не найдётся непустая. xlUp = -4162 — константа Excel "движение вверх".
+Private Function LastRow(ByVal sh As Worksheet) As Long
+
+    Dim lngRow As Long
+    On Error Resume Next
+    ' sh.Rows.Count = общее количество строк в листе (~1 миллион в xlsx)
+    ' Cells(.Rows.Count, 1) = ячейка A1048576
+    ' .End(xlUp) = "лифт" вверх до первой непустой ячейки
+    ' .Row = номер этой строки
+    lngRow = sh.Cells(sh.Rows.Count, 1).End(xlUp).Row
+    On Error GoTo 0
+    LastRow = lngRow
+End Function
+
+
+' --- Безопасное преобразование строки в Double ---
+' Решает проблему: словацкая локаль Excel может писать "12,34" вместо "12.34".
+' VBA-функция CDbl() реагирует на локаль системы, поэтому
+' "12.34" в SK-локали даст ошибку. Заменяем запятую на точку явно.
+Private Function SafeCfgDbl(ByVal strV As String) As Double
+
+    Dim strT As String
+    strT = Replace(strV, ",", ".")        ' Запятую -> точку
+    ' IsNumeric() проверяет, что строка действительно похожа на число
+    If IsNumeric(strT) Then SafeCfgDbl = CDbl(strT)
+    ' Если не число — функция возвращает 0 (значение по умолчанию для Double)
+End Function
+
+
+' ============================================================================
+'  END OF MODULE  --  modConfig (V4.3)
+' ============================================================================

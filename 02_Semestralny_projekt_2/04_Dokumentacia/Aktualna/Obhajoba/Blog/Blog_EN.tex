@@ -1,0 +1,174 @@
+%% Blog_EN.tex — Signal Line philosophy
+%% Compiler: lualatex
+%% Font: Arial via fontspec
+
+\documentclass[11pt,a4paper]{article}
+
+% ── Typography ──────────────────────────────────────────────────────────────
+\usepackage{fontspec}
+\setmainfont{Arial}[
+  BoldFont       = Arial Bold,
+  ItalicFont     = Arial Italic,
+  BoldItalicFont = Arial Bold Italic
+]
+\setmonofont{Courier New}
+
+% ── Language ────────────────────────────────────────────────────────────────
+\usepackage[english]{babel}
+
+% ── Page geometry ───────────────────────────────────────────────────────────
+\usepackage{geometry}
+\geometry{
+  a4paper,
+  top    = 2.5cm,
+  bottom = 2.5cm,
+  left   = 2.8cm,
+  right  = 2.8cm,
+  includeheadfoot = false
+}
+
+% ── Colors ──────────────────────────────────────────────────────────────────
+\usepackage{xcolor}
+\definecolor{NavyDark}{RGB}{14,20,38}
+\definecolor{Teal}{RGB}{0,148,158}
+\definecolor{Steel}{RGB}{92,108,135}
+
+% ── Graphics ────────────────────────────────────────────────────────────────
+\usepackage{graphicx}
+
+% ── Spacing ─────────────────────────────────────────────────────────────────
+\usepackage{setspace}
+\setstretch{1.15}
+\usepackage{parskip}
+\setlength{\parskip}{7pt}
+\setlength{\parindent}{0pt}
+
+% ── Microtype ───────────────────────────────────────────────────────────────
+\usepackage{microtype}
+
+% ── Section heading style ───────────────────────────────────────────────────
+\usepackage{titlesec}
+\titleformat{\subsubsection}[block]
+  {\color{Teal}\bfseries\large}
+  {}
+  {0pt}
+  {\vspace{2pt}\color{Teal}}
+  []
+\titlespacing*{\subsubsection}{0pt}{12pt}{4pt}
+
+% ── Penalties ───────────────────────────────────────────────────────────────
+\widowpenalty=10000
+\clubpenalty=10000
+
+% ── Suppress page numbers ───────────────────────────────────────────────────
+\pagestyle{empty}
+
+% ── Hyperref (loaded last) ──────────────────────────────────────────────────
+\usepackage[hidelinks]{hyperref}
+
+% ────────────────────────────────────────────────────────────────────────────
+\begin{document}
+
+% ── Header: logo + title block ──────────────────────────────────────────────
+\noindent
+\begin{minipage}[t]{0.72\textwidth}
+  \vspace{0pt}
+  {\color{NavyDark}\bfseries\fontsize{17}{20}\selectfont
+    From legacy DCS to PI Vision: automating the migration\\
+    of refinery operator screens\par}
+  \vspace{6pt}
+  {\color{Steel}\fontsize{9}{11}\selectfont
+    Aliaksandr Baran \quad|\quad May 2026 \quad|\quad Category: Projects\par}
+\end{minipage}%
+\hfill
+\begin{minipage}[t]{0.22\textwidth}
+  \vspace{0pt}
+  \raggedleft
+  \includegraphics[width=\linewidth]{fchpt_800.png}
+\end{minipage}
+
+\vspace{8pt}
+{\color{Teal}\rule{\linewidth}{0.5pt}}
+\vspace{6pt}
+
+% ────────────────────────────────────────────────────────────────────────────
+
+\subsubsection*{The problem}
+
+Modern petroleum refineries depend on operator screens to show live process data, alarm states, and
+equipment status. At one Slovak refinery, these screens were built inside a Honeywell Experion
+Distributed Control System whose visualization tool is reaching end of vendor support. That leaves
+roughly 350 operator screens to migrate to PI Vision, OSIsoft's web-based display platform.
+
+Manual migration is out. Each screen holds hundreds of graphical elements — text labels, vessel
+shapes, value readouts, and lines — and doing the work by hand produces the same errors every time:
+coordinate drift as pixel positions are transcribed one by one, wrong alarm-state colours that cost
+operators critical visual information, and missing PI data tag bindings that cut the live connection
+between a symbol and the plant instrument it monitors. An automated tool fixes all three at once and
+leaves a record of what it did.
+
+% ────────────────────────────────────────────────────────────────────────────
+
+\subsubsection*{Understanding the source format}
+
+The source files use a format called HTM, a Honeywell-proprietary encoding that looks like HTML but
+isn't quite. The element type of each graphical symbol — whether it's a text label, a polygon
+vessel, or a dynamic value display — is stored inside a CSS style attribute using a non-standard
+\texttt{BEHAVIOR} token. Standard HTML parsers strip it out immediately, before anything useful can
+be read from it. A second custom attribute, \texttt{hdxproperties}, holds the visual properties of
+each element. Text content is encoded in CP-1250, the Windows Central European code page, because
+the DCS runs in Slovak locale; decode it wrong and the label text comes out as garbage.
+
+The pilot screen used to test the tool, designated FCC3112 from a fluid catalytic cracking unit,
+makes the scope concrete: one HTM file, 689\,kilobytes, 939 nested elements, 568 distinct graphical
+symbols.
+
+% ────────────────────────────────────────────────────────────────────────────
+
+\subsubsection*{Building the migration tool}
+
+The tool runs in Microsoft Excel VBA, packaged as a single \texttt{.xlsm} workbook with no
+installation. That wasn't an aesthetic choice. Industrial DCS workstations sit on isolated networks
+that can't easily receive new software, but virtually every Windows machine in the plant has Office.
+VBA was the only language guaranteed to be there.
+
+The conversion runs as a nine-step pipeline. It reads the HTM file from disk, then scans the raw
+HTML text to pull out \texttt{BEHAVIOR} tokens before passing the file to the MSHTML DOM engine —
+if you wait for the DOM to load, those tokens are already gone. The tool builds the DOM tree in
+memory, reads canvas dimensions and background colour from the source screen, and computes a
+coordinate transform: a single scale factor, set to the smaller of the horizontal and vertical
+ratios, that maps pixel coordinates to PI Vision canvas units without distorting shapes. Circles
+stay circular; squares stay square.
+
+The DOM is then walked recursively. Colours and fills work on an override basis (child wins if it
+specifies a value). Rotations and positions accumulate down the tree. Each leaf element produces one
+PI Vision symbol in PDIX format, the JSON-based exchange format PI Vision uses for display import.
+When the conversion finishes, the tool writes two additional files: a mapping that pairs every HTM
+element ID with its PDIX symbol name, and an optional debug log of the full traversal tree. Eight
+PI Vision symbol types are supported — lines, rectangles, ovals, arcs, polylines, rounded
+rectangles, ellipses, and text labels — which together cover about 94\,\% of the elements across
+all 350 screens.
+
+% ────────────────────────────────────────────────────────────────────────────
+
+\subsubsection*{Results on the pilot screen}
+
+On FCC3112, the tool converted 412 of 528 graphical leaf elements automatically: a 78\,\% migration
+rate. The output is a 361-kilobyte PDIX JSON file. Loading it into PI Vision and comparing it side
+by side with the original HTM screen confirmed correct coordinates and colours on every converted
+symbol. The unconverted elements, mostly closed polygon shapes used to draw vessel outlines, appear
+in the audit report with their element IDs, so engineers know exactly what still needs attention
+rather than hunting for gaps by eye.
+
+% ────────────────────────────────────────────────────────────────────────────
+
+\subsubsection*{Next steps}
+
+The remaining gap is polygon support. FCC3112 has 104 closed vessel shapes, some defined by up to
+34 coordinate points, and the tool doesn't handle them yet. Adding polygon conversion should push
+the automatic migration rate from 78 to around 93\,\%. Once that's working and the pilot screen
+clears formal acceptance, the same tool gets applied to the other 349 screens. The audit reports
+travel with each migrated display, so every engineer picking up a screen knows from the start which
+elements were converted automatically and which still need a human hand.
+
+\end{document}

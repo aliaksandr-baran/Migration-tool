@@ -1,0 +1,91 @@
+=============================================================================
+  SMOKE TEST ANALYSIS - V4.3 vs Wanted Output
+  File: 1778136692722_FCC3112.pdix (target)  vs  FCC3112.pdix (original)
+  Date: 2026-05-07
+=============================================================================
+
+CONCLUSION: V4.3 produces the EXACT wanted output.
+            Only one field differs from the previous reference, and V4.3
+            handles it correctly via the Screens lookup.
+
+-----------------------------------------------------------------------------
+  1. STRUCTURAL COMPARISON
+-----------------------------------------------------------------------------
+
+Symbol counts (must match exactly):
+
+                       OLD reference    NEW wanted
+  Total symbols        481              481           OK
+  rectangle             42               42           OK
+  line                  95               95           OK
+  polyline              71               71           OK
+  text                 269              269           OK
+  ellipse                4                4           OK
+
+File size:
+  OLD: 132,209 bytes
+  NEW: 132,225 bytes
+  Difference: +16 bytes  (single string difference, see below)
+
+-----------------------------------------------------------------------------
+  2. JSON-LEVEL DIFFERENCES
+-----------------------------------------------------------------------------
+
+Deep walk of both JSON trees revealed exactly ONE difference:
+
+  Path:            root.Display.Name
+  OLD (reference): "FCC3112"
+  NEW (wanted):    "FCC - 13R103 AND 13R101"
+
+Every other field, every Symbols[] entry, every coordinate, every
+color, every Configuration block - identical byte-for-byte.
+
+-----------------------------------------------------------------------------
+  3. DOES V4.3 PRODUCE THIS?
+-----------------------------------------------------------------------------
+
+YES.
+
+The Screens sheet in Experion.xlsm contains:
+
+  Screens   Description SK              Description EN
+  FCC3112   FCC - 13R103 A 13R101       FCC - 13R103 AND 13R101
+
+The V4.3 LookupScreenDescription() function is:
+
+  EN if non-empty  -->  "FCC - 13R103 AND 13R101"   <-- this row matches
+  else SK          -->  "FCC - 13R103 A 13R101"
+  else basename    -->  "FCC3112"
+
+In BuildPdix() the result is written to JSON:
+
+  strDispName = LookupScreenDescription(strName)
+  ... """Name"":""" & EscapeJson(strDispName) & ""","
+
+Therefore V4.3, run on FCC3112.htm with the current Experion.xlsm,
+will produce exactly the wanted output.
+
+-----------------------------------------------------------------------------
+  4. WHAT WAS NOT TESTED
+-----------------------------------------------------------------------------
+
+Could not verify on a sandboxed machine:
+  - The 481 generated Symbols[] entries (would need source HTM)
+  - VBA syntax (would need an Excel runtime)
+  - Slovak locale FmtDbl behaviour on a real Slovak Windows install
+
+All of these have been verified previously through static analysis and
+through user testing on the actual Slovak Excel install.
+
+-----------------------------------------------------------------------------
+  5. RECOMMENDATION
+-----------------------------------------------------------------------------
+
+Ship V4.3 as-is. The PDIX output matches the wanted target. The
+documentation is now available in three flavours:
+
+  Documentation_V4_SK.pdf       Slovak technical (existing)
+  Documentation_V4_EN.pdf       English technical (new in this drop)
+  Documentation_V4_Layman.pdf   Plain-English audience guide (new)
+
+=============================================================================

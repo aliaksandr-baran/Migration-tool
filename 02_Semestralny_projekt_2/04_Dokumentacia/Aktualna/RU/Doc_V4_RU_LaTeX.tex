@@ -1,0 +1,641 @@
+\documentclass[12pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T2A]{fontenc}
+\usepackage[russian]{babel}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{parskip}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc}
+
+\geometry{
+    top=2.5cm,
+    bottom=2.5cm,
+    left=2.5cm,
+    right=2.5cm
+}
+\setlength{\headheight}{14.5pt}
+
+% Цвета
+\definecolor{codebackground}{RGB}{248,248,248}
+\definecolor{codekeyword}{RGB}{0,0,180}
+\definecolor{codecomment}{RGB}{60,120,60}
+
+% Macro for Cyrillic text inside lstlisting (via escapeinside)
+\newcommand{\lstru}[1]{\texttt{#1}}
+
+% Стиль листингов
+\lstset{
+    backgroundcolor=\color{codebackground},
+    basicstyle=\ttfamily\small,
+    keywordstyle=\color{codekeyword}\bfseries,
+    commentstyle=\color{codecomment}\itshape,
+    breaklines=true,
+    frame=single,
+    rulecolor=\color{gray!40},
+    tabsize=4,
+    showstringspaces=false,
+    captionpos=b,
+    extendedchars=true,
+    escapeinside={(*@}{@*)}
+}
+
+% Стиль страницы
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{Инструмент миграции HTM $\rightarrow$ PDIX v4.3}
+\lhead{Техническая документация}
+\cfoot{\thepage}
+
+% Форматирование разделов
+\titleformat{\section}{\large\bfseries}{}{0em}{\thesection\quad}[\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries}{}{0em}{\thesubsection\quad}
+
+% Настройка hyperref
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    pdftitle={Инструмент миграции HTM -> PDIX v4 - Техническая документация},
+    pdfauthor={Семестровый проект LS2026}
+}
+
+% ============================================================
+\begin{document}
+% ============================================================
+
+\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+    {\Huge\bfseries Инструмент миграции HTM $\rightarrow$ PDIX\par}
+    \vspace{0.5cm}
+    {\Large Техническая документация --- Версия 4.3\par}
+    \vspace{1.5cm}
+    {\large\textit{Конвертация операторских дисплеев Honeywell Experion DCS в PI Vision}\par}
+    \vspace{2cm}
+    \begin{tabular}{ll}
+        \textbf{Версия:}    & 4.3 (конфигурация в листах книги) \\[4pt]
+        \textbf{Платформа:} & Microsoft Excel / VBA \\[4pt]
+        \textbf{Дата:}      & 2026-05-19 \\[4pt]
+        \textbf{Модули:}    & MigrationTool\_V4\_FULL, modConfig, modInit\_V4 \\
+    \end{tabular}
+    \vfill
+    {\small Семестровый проект LS2026}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Обзор проекта}
+% ============================================================
+
+\textbf{Инструмент миграции HTM $\rightarrow$ PDIX} --- это VBA-макрос, встроенный в \texttt{Experion.xlsm}, автоматизирующий конвертацию операторских дисплеев \textbf{Honeywell Experion DCS} в формат \textbf{PI Vision}.
+
+\begin{longtable}{>{\bfseries}p{3.5cm}p{10cm}}
+\toprule
+Атрибут & Значение \\
+\midrule
+\endhead
+Входной формат  & HTM-файл Honeywell (кодировка CP1250) \\
+Выходной формат & Файл PI Vision \texttt{.pdix} (UTF-8 JSON) \\
+Аудит-отчёт    & \texttt{\_Report.xlsx} с 4 листами отслеживания \\
+Платформа      & Microsoft Excel + VBA (только Windows) \\
+Версия         & 4.3 --- конфигурационные листы внутри книги-хоста \\
+\bottomrule
+\end{longtable}
+
+\subsection*{Предпосылки и мотивация}
+
+Honeywell Experion хранит операторские дисплеи как \texttt{.htm}-файлы с проприетарными расширениями CSS. Тип графического элемента кодируется токеном \texttt{BEHAVIOR:} в атрибуте \texttt{style}; визуальные свойства --- в атрибуте \texttt{hdxproperties}. PI Vision ожидает \texttt{.pdix}-файлы --- JSON-формат с собственной системой координат и схемой символов. Ручная конвертация нецелесообразна при наличии сотен экранов с тысячами элементов.
+
+% ============================================================
+\section{Системные требования}
+% ============================================================
+
+\begin{longtable}{>{\bfseries}p{4.5cm}p{9cm}}
+\toprule
+Требование & Подробности \\
+\midrule
+\endhead
+Microsoft Excel    & 2013 и выше (32/64-бит), макросы разрешены \\
+ОС                 & Windows (необходим COM-компонент MSHTML) \\
+COM-объекты        & \texttt{ADODB.Stream}, \texttt{Scripting.Dictionary}, \texttt{FSO} \\
+MSHTML             & COM-класс \texttt{htmlfile} (движок Internet Explorer) \\
+Книга-хост         & \texttt{Experion.xlsm} с листами: \textbf{Inputs, Screens, Styles, HDX} \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Архитектура}
+% ============================================================
+
+Инструмент состоит из трёх VBA-модулей внутри \texttt{Experion.xlsm}:
+
+\begin{lstlisting}[language={},caption={Структура модулей}]
+Experion.xlsm
+|-- MigrationTool_V4_FULL   -- (*@\lstru{основной движок конвертации}@*)
+|-- modConfig               -- (*@\lstru{загрузчик конфигурации}@*)
++-- modInit_V4              -- (*@\lstru{инициализация и управление выводом}@*)
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    wb/.style={draw, rounded corners=4pt, fill=blue!15, font=\small\bfseries\ttfamily,
+               minimum width=5cm, minimum height=0.7cm},
+    mod/.style={draw, rounded corners=3pt, fill=gray!10, font=\small\ttfamily,
+                minimum width=4.5cm, minimum height=0.65cm},
+    lbl/.style={font=\small\itshape, text width=5.5cm, align=left},
+    arr/.style={->, >=Stealth, thick, gray}
+]
+\node[wb] (wb) {Experion.xlsm};
+\node[mod, below=0.7cm of wb] (m1) {MigrationTool\_V4\_FULL};
+\node[mod, below=0.4cm of m1] (m2) {modConfig};
+\node[mod, below=0.4cm of m2] (m3) {modInit\_V4};
+\node[lbl, right=0.6cm of m1] {основной движок конвертации};
+\node[lbl, right=0.6cm of m2] {загрузчик конфигурации};
+\node[lbl, right=0.6cm of m3] {инициализация и управление выводом};
+\coordinate (fork) at ([xshift=-0.8cm]m1.west);
+\draw[arr] (wb.south) -- ++(0,-0.25) -| (fork);
+\draw[arr] (fork) |- (m1.west);
+\draw[arr] (fork) |- (m2.west);
+\draw[arr] (fork) |- (m3.west);
+\end{tikzpicture}
+\caption{Схема архитектуры модулей \texttt{Experion.xlsm}}
+\label{fig:modules}
+\end{figure}
+
+\subsection{Схема потока данных}
+
+\begin{lstlisting}[language={},caption={Конвейер обработки}]
+HTM-(*@\lstru{файл}@*) (CP1250)
+        |
+        v
+ReadHtmFile()          <- ADODB.Stream, charset=Windows-1250
+        |
+        +-> PreParseBehaviors()  <- BEHAVIOR: -> id->(*@\lstru{тип}@*)
+        |
+        v
+LoadHtmlDom()          <- MSHTML COM "htmlfile"
+        |
+        v
+ParseScreenDom()       <- (*@\lstru{ширина, высота, цвет фона}@*)
+CalculateScaleRatio()  <- scale = min(W_ratio, H_ratio)
+        |
+        v
+TraverseFromPage()     <- (*@\lstru{рекурсия с}@*) id="Page"
+        |
+    TraverseNode()     <- (*@\lstru{лист / контейнер}@*)
+        |
+    +---+--------------------------+
+    v                             v
+ (*@\lstru{КОНТЕЙНЕР}@*)                      (*@\lstru{ЛИСТ}@*)
+ -> (*@\lstru{наследование + рекурсия}@*)  ConvertLeaf()
+                                  |
+                     +-----------+-----------+
+                     v           v           v
+            ConvertLine()  ConvertRect()  ConvertText()
+                     |
+                     v
+            g_arrSymbols[]  <- (*@\lstru{накопитель}@*) JSON
+                     |
+                     v
+            BuildPdix() -> WritePdixFile()
+                     |
+                     v
+            Report.xlsx (Summary/Errors/Mapping/TreeView)
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\shorthandoff{"}
+\begin{tikzpicture}[
+    node distance=0.4cm and 2.0cm,
+    io/.style={draw, trapezium, trapezium left angle=70, trapezium right angle=110,
+               fill=green!12, font=\small\ttfamily, minimum width=4.4cm, minimum height=0.6cm},
+    proc/.style={draw, rounded corners=2pt, fill=blue!8, font=\small\ttfamily,
+                 minimum width=4.4cm, minimum height=0.62cm},
+    branch/.style={draw, rounded corners=2pt, fill=orange!12, font=\small\ttfamily,
+                   minimum width=3.2cm, minimum height=0.62cm},
+    lbl/.style={font=\footnotesize\itshape, text width=5cm, align=left, color=gray!70!black},
+    arr/.style={->, >=Stealth, semithick}
+]
+% Main column
+\node[io]   (inp)   {HTM-файл (CP1250)};
+\node[proc, below=of inp]   (read)  {ReadHtmFile()};
+\node[proc, below=of read]  (pre)   {PreParseBehaviors()};
+\node[proc, below=of pre]   (load)  {LoadHtmlDom()};
+\node[proc, below=of load]  (parse) {ParseScreenDom()};
+\node[proc, below=of parse] (calc)  {CalculateScaleRatio()};
+\node[proc, below=of calc]  (tfp)   {TraverseFromPage()};
+\node[proc, below=of tfp]   (tn)    {TraverseNode()};
+% Branch
+\node[branch, below left=0.7cm and 1.4cm of tn]  (cont) {КОНТЕЙНЕР};
+\node[branch, below right=0.7cm and 1.4cm of tn] (leaf) {ЛИСТ};
+\node[proc,   below=0.5cm of leaf] (cl)   {ConvertLeaf()};
+\node[proc,   below=0.4cm of cl]   (conv) {ConvertLine/Rect/Text()};
+% Merge
+\node[proc, below=2.5cm of tn]  (sym)   {g\_arrSymbols{[}{]}};
+\node[proc, below=of sym]       (build) {BuildPdix()};
+\node[proc, below=of build]     (write) {WritePdixFile()};
+\node[io,   below=of write]     (out)   {Report.xlsx};
+% Labels
+\node[lbl, right=0.4cm of read]  {ADODB.Stream, charset=Windows-1250};
+\node[lbl, right=0.4cm of pre]   {BEHAVIOR: id\,→\,тип};
+\node[lbl, right=0.4cm of load]  {MSHTML COM "htmlfile"};
+\node[lbl, right=0.4cm of parse] {ширина, высота, цвет фона};
+\node[lbl, right=0.4cm of calc]  {scale\,=\,min(W\_ratio,\,H\_ratio)};
+\node[lbl, right=0.4cm of tfp]   {рекурсия с id="Page"};
+\node[lbl, below=0.05cm of cont, font=\footnotesize\itshape, color=gray!70!black]
+      {наследование + рекурсия};
+\node[lbl, right=0.3cm of sym]   {накопитель JSON};
+% Arrows — main spine
+\draw[arr] (inp)   -- (read);
+\draw[arr] (read)  -- (pre);
+\draw[arr] (pre)   -- (load);
+\draw[arr] (load)  -- (parse);
+\draw[arr] (parse) -- (calc);
+\draw[arr] (calc)  -- (tfp);
+\draw[arr] (tfp)   -- (tn);
+% Branch arrows
+\draw[arr] (tn.south) -- ++(0,-0.35) -| node[midway, above, font=\footnotesize\itshape]{контейнер} (cont.north);
+\draw[arr] (tn.south) -- ++(0,-0.35) -| node[midway, above, font=\footnotesize\itshape]{лист} (leaf.north);
+\draw[arr] (leaf) -- (cl);
+\draw[arr] (cl)   -- (conv);
+% Merge back
+\draw[arr] (conv.south) -- ++(0,-0.18) -| (sym.east);
+\draw[arr] (cont.south) to[out=270, in=180] (sym.west);
+\draw[arr] (sym)   -- (build);
+\draw[arr] (build) -- (write);
+\draw[arr] (write) -- (out);
+\end{tikzpicture}
+\shorthandon{"}
+\caption{Конвейер обработки данных}
+\label{fig:pipeline}
+\end{figure}
+
+% ============================================================
+\section{Описание модулей}
+% ============================================================
+
+\subsection{MigrationTool\_V4\_FULL}
+
+\textbf{Роль:} Движок конвертации. Оркестрирует 13-шаговый конвейер.
+
+\subsubsection*{Ключевые приватные процедуры}
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{3cm}>{\small}p{6.5cm}}
+\toprule
+Процедура & Раздел & Описание \\
+\midrule
+\endhead
+PreParseBehaviors() & Парсинг DOM & Линейный скан HTML; извлекает \texttt{id $\rightarrow$ тип} до MSHTML \\
+LoadHtmlDom() & Парсинг DOM & Создаёт COM-объект \texttt{htmlfile} \\
+ParseScreenDom() & Парсинг DOM & Ширина, высота, цвет фона \\
+CalculateScaleRatio() & Парсинг DOM & $scale = \min(W_{PIV}/W_{HTM},\; H_{PIV}/H_{HTM})$ \\
+TraverseNode() & Обход & Рекурсивный обходчик; лист / контейнер \\
+MergeProperties() & Наследование & Копирует словарь родителя; накапливает смещения \\
+DetectElementType() & Определение типа & 4-этапный конвейер \\
+ConvertLeaf() & Конвертация & Направляет в конкретный конвертер \\
+ConvertLineToSymbol() & Конвертация & Линии и ломаные с ограничивающим прямоугольником \\
+ConvertRectToSymbol() & Конвертация & Прямоугольники \\
+ConvertOvalToSymbol() & Конвертация & Делегирует в rect; меняет тип в JSON \\
+ConvertTextToSymbol() & Конвертация & Текст / значение с \texttt{innerText} \\
+BuildPdix() & Вывод & Сборка полного PDIX JSON \\
+WriteUtf8() & Вывод & ADODB.Stream, UTF-8 без BOM \\
+FlushTreeViewSheet() & Отчётность & Массовая запись буфера TreeView \\
+WriteSummarySheet() & Отчётность & Счётчики и метаданные конфигурации \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Переменные состояния модуля}
+
+\begin{longtable}{>{\ttfamily}p{4.2cm}>{\small}p{2.5cm}>{\small}p{7cm}}
+\toprule
+Переменная & Тип & Описание \\
+\midrule
+\endhead
+g\_dblScaleRatio     & Double       & Коэффициент масштабирования HTM $\rightarrow$ PDIX \\
+g\_dictBehaviors     & Dictionary   & \texttt{lcase(id) $\rightarrow$ тип} из PreParse \\
+g\_arrSymbols()      & String array & Накопленные JSON-фрагменты символов \\
+g\_lngSymIdx         & Long         & Следующий свободный индекс \\
+g\_arrTreeRows()     & Variant 2D   & Буфер TreeView (17 столбцов/строка) \\
+g\_arrMapRows()      & Variant 2D   & Буфер Mapping (9 столбцов/строка) \\
+g\_lngStatMigrated   & Long         & Успешно сконвертированных листьев \\
+g\_lngStatUnsupported& Long         & Листьев с нераспознанным типом \\
+g\_lngStatErrors     & Long         & Листьев с ошибкой VBA \\
+\bottomrule
+\end{longtable}
+
+% ------------------------------------------------------------
+\subsection{modConfig}
+% ------------------------------------------------------------
+
+\textbf{Роль:} Читает все параметры миграции из листов книги-хоста.
+
+\subsubsection*{Читаемые листы}
+
+\begin{longtable}{>{\bfseries}p{2.2cm}>{\small}p{5.5cm}>{\small}p{5.5cm}}
+\toprule
+Лист & Столбцы & Назначение \\
+\midrule
+\endhead
+Inputs   & A = имя, B = значение & Ключ-значение параметров \\
+Screens  & A = id, B = SK, C = EN & Поиск имени экрана \\
+Styles   & A = св-во, B = умолч., C = насл. & Умолчания CSS \\
+HDX      & A = св-во, B = умолч., C = насл. & Умолчания \texttt{hdxproperties} \\
+\bottomrule
+\end{longtable}
+
+\subsubsection*{Ключевые глобальные переменные}
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{2.2cm}>{\small}p{6.5cm}}
+\toprule
+Переменная & По умолч. & Описание \\
+\midrule
+\endhead
+g\_dblFontSizeConv    & 0.386   & Масштаб размера шрифта \\
+g\_strPIPrefix        & \textbackslash\textbackslash spi\_vds\textbackslash & UNC-путь сервера PI \\
+g\_strUnitPrefixSK    & SFCC    & Словацкий префикс узла \\
+g\_strUnitPrefixEN    & BFCCU   & Английский префикс узла \\
+g\_strDefaultLineColor& \#000000 & Цвет линии по умолчанию \\
+g\_dictScreensEN      & ---     & \texttt{lcase(id) $\rightarrow$ EN описание} \\
+\bottomrule
+\end{longtable}
+
+% ------------------------------------------------------------
+\subsection{modInit\_V4}
+% ------------------------------------------------------------
+
+\textbf{Роль:} Управление жизненным циклом Excel; создание папки вывода и книги-отчёта.
+
+\subsubsection*{Публичные константы}
+
+\begin{longtable}{>{\ttfamily}p{4cm}>{\ttfamily}p{3.5cm}p{6cm}}
+\toprule
+Константа & Значение & Описание \\
+\midrule
+\endhead
+STATUS\_MIGRATED    & "MIGRATED"    & Лист успешно сконвертирован \\
+STATUS\_CONTAINER   & "CONTAINER"   & Внутренний узел-контейнер \\
+STATUS\_UNSUPPORTED & "UNSUPPORTED" & Тип не обрабатывается \\
+STATUS\_SKIPPED     & "SKIPPED"     & Конвертация вернула пустоту \\
+STATUS\_ERROR       & "ERROR"       & Ошибка VBA при конвертации \\
+TV\_COLS            & 17            & Столбцов в листе TreeView \\
+MAP\_COLS           & 9             & Столбцов в Mapping/Errors \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Конвейер обработки}
+% ============================================================
+
+\texttt{RunMigration()} выполняет \textbf{13 последовательных шагов}:
+
+\begin{longtable}{>{\bfseries}p{0.8cm}>{\ttfamily\small}p{5cm}p{7.5cm}}
+\toprule
+Шаг & Процедура & Описание \\
+\midrule
+\endhead
+0   & InitGlobal            & Сохранить настройки Excel; запустить таймер \\
+0б  & LoadConfig            & Прочитать листы конфигурации \\
+1   & PromptForHtmFile      & Диалог выбора файла \texttt{*.htm} \\
+2   & InitScreen            & Создать папку с датой; создать книгу-отчёт \\
+3   & ReadHtmFile           & Прочитать HTM как CP1250 \\
+4   & PreParseBehaviors     & Извлечь \texttt{id $\rightarrow$ тип} из сырого HTML \\
+5   & LoadHtmlDom           & Построить DOM MSHTML \\
+6   & ParseScreenDom +      & Размеры холста; коэффициент масштаба \\
+    & CalculateScaleRatio   & \\
+7   & Выделение буферов     & 8192 символов, 16384 строк TreeView \\
+8   & TraverseFromPage      & Рекурсивный обход DOM + конвертация \\
+9   & WritePdixFile         & Собрать и записать \texttt{.pdix} (UTF-8) \\
+10  & Flush*Sheet           & Массовая запись 3 буферов на листы \\
+11  & Освобождение DOM      & \texttt{Set objDoc = Nothing} \\
+12  & FinalizeReport        & Сохранить и закрыть Report.xlsx \\
+13  & CleanupGlobal         & Восстановить настройки Excel \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Определение типа элемента}
+% ============================================================
+
+\texttt{DetectElementType()} использует \textbf{4-этапный конвейер}:
+
+\begin{longtable}{>{\bfseries}p{1.2cm}p{4.5cm}p{4cm}p{4cm}}
+\toprule
+Этап & Метод & Условие & Пример \\
+\midrule
+\endhead
+1 & Поиск в \texttt{g\_dictBehaviors} & \texttt{id} в словаре PreParse & \texttt{BEHAVIOR:\#sha\#rect)} $\rightarrow$ \texttt{rect} \\
+2 & Скан \texttt{BEHAVIOR:} в style  & Токен в атрибуте \texttt{style}  & Редко в MSHTML \\
+3 & Эвристика префикса \texttt{id}   & Известный префикс                & \texttt{line\_045} $\rightarrow$ \texttt{line} \\
+4 & Подсчёт токенов точек            & \texttt{points:} в hdxproperties & 4 $\rightarrow$ line, $\geq$6 $\rightarrow$ polyline \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Наследование свойств}
+% ============================================================
+
+\begin{longtable}{p{5.5cm}>{\bfseries}p{2.5cm}p{5.5cm}}
+\toprule
+Свойство & Правило & Подробности \\
+\midrule
+\endhead
+\texttt{rotation}                          & Накопление & child $+$= parent \\
+\texttt{offset\_left}                      & Накопление & child $+$= parent.left \\
+\texttt{offset\_top}                       & Накопление & child $+$= parent.top \\
+\texttt{linecolor, linewidth, fillcolor}   & Каскад     & Переопределяет только если не пустое \\
+\texttt{left, top, width, height}          & Собственное & Переопределяет если не ноль \\
+\texttt{id, type, text, dcs\_tag, points}  & Собственное & Переопределяет если не пусто \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Конвертация элементов}
+% ============================================================
+
+\subsection{Линия / Ломаная}
+
+\begin{enumerate}
+    \item Читает \texttt{points} из \texttt{hdxproperties}: токены через пробел $x_0\; y_0\; x_1\; y_1\; \ldots$
+    \item Проверяет: $\geq 4$ токенов, чётное количество.
+    \item Трансформация: $X_{PIV} = PIV\_LEFT + (offset\_left + left + px) \times scale$
+    \item Ограничивающий прямоугольник: $margin = LINE\_PERP\_BASE + (sw-1) \times LINE\_PERP\_INC$
+    \item Минимум: $LINE\_MIN\_BOX = 0.5$
+    \item 2 точки $\rightarrow$ \texttt{"SymbolType":"line"} с массивом \texttt{Points[]}
+    \item $\geq 4$ точек $\rightarrow$ \texttt{"SymbolType":"polyline"} со строкой точек
+\end{enumerate}
+
+\subsection{Прямоугольник}
+
+Читает \texttt{left, top, width, height} из inline style (пиксели), применяет масштаб. Нулевой размер $\rightarrow$ \textbf{SKIPPED}. Выводит \texttt{"SymbolType":"rectangle"}.
+
+\subsection{Овал / Эллипс}
+
+Делегирует в конвертер прямоугольника; заменяет \texttt{"rectangle"} на \texttt{"ellipse"}.
+
+\subsection{Текст / Значение}
+
+Та же геометрия, что и прямоугольник; автоматические размеры: ширина 50, высота 16 при нуле. Читает \texttt{innerText}, экранирует для JSON. Выводит \texttt{"SymbolType":"text"}.
+
+\subsection{Нормализация цвета}
+
+\begin{longtable}{p{4cm}p{9cm}}
+\toprule
+Входной формат & Преобразование \\
+\midrule
+\endhead
+\texttt{rgba(r,g,b,a)}   & Без изменений \\
+\texttt{rgb(r,g,b)}      & Добавить \texttt{,1)} \\
+\texttt{\#RRGGBB}         & Hex $\rightarrow$ \texttt{rgba(R,G,B,1)} \\
+\texttt{\#RGB}            & Расширить до 6 цифр, затем конвертировать \\
+Именованный цвет         & Таблица (12 записей) \\
+\texttt{transparent}     & Возвращает \texttt{""} $\rightarrow$ умолчание \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Справочник конфигурации}
+% ============================================================
+
+\begin{longtable}{>{\ttfamily\small}p{4.5cm}>{\small}p{2cm}>{\small}p{7cm}}
+\toprule
+Ключ листа & По умолч. & Описание \\
+\midrule
+\endhead
+font size conv          & 0.386    & Масштаб размера шрифта \\
+font size conv new line & 4.1      & Дополнительная высота на перенос строки \\
+value space ratio       & 1.8888   & Множитель ширины значений \\
+pi prefix               & \textbackslash\textbackslash spi\_vds\textbackslash & UNC-путь сервера PI \\
+unit prefix             & SFCC     & Словацкий префикс узла \\
+unit prefix en          & BFCCU    & Английский префикс узла \\
+line color def          & \#000000 & Резервный цвет линии \\
+oplolm                  & -6.9     & Нижний предел оператора \\
+ophilm                  & 106.9    & Верхний предел оператора \\
+bar rng hi              & 100      & Верхнее значение диапазона \\
+bar rng lo              & 0        & Нижнее значение диапазона \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Выходные файлы}
+% ============================================================
+
+\subsection{Папка вывода}
+
+\begin{lstlisting}[language={}]
+(*@\lstru{<папка HTM>}@*)\Output_Migration_YYYY-MM-DD\
+\end{lstlisting}
+
+\subsection{Файл PDIX}
+
+\begin{itemize}
+    \item Кодировка: \textbf{UTF-8 без BOM}
+    \item \texttt{Symbol0}: фоновый прямоугольник
+    \item \texttt{Symbol1..N}: сконвертированные элементы
+    \item \texttt{Display.Name}: EN $\rightarrow$ SK $\rightarrow$ имя файла
+    \item \texttt{Display.ParentId}: \texttt{4411}
+\end{itemize}
+
+\subsection{Книга-отчёт}
+
+\begin{longtable}{>{\bfseries}p{2.5cm}>{\small}p{1cm}>{\small}p{9.5cm}}
+\toprule
+Лист & Стб & Назначение \\
+\midrule
+\endhead
+Summary  & 2  & Метаданные, конфигурация, счётчики \\
+Errors   & 9  & Только ERROR, UNSUPPORTED, SKIPPED \\
+Mapping  & 9  & Каждый элемент со статусом конвертации \\
+TreeView & 17 & Полная иерархия DOM с наследованными свойствами \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Коды статусов}
+% ============================================================
+
+\begin{longtable}{>{\ttfamily}p{3cm}p{2.5cm}p{8cm}}
+\toprule
+Код & Цвет строки & Значение \\
+\midrule
+\endhead
+MIGRATED    & Светло-зелёный   & Элемент сконвертирован; символ записан в PDIX \\
+CONTAINER   & Светло-голубой   & Внутренний узел; передаёт свойства детям \\
+UNSUPPORTED & Светло-жёлтый    & Тип не обрабатывается конвертером \\
+SKIPPED     & Светло-оранжевый & Конвертация вернула пустую строку \\
+ERROR       & Светло-красный   & Ошибка VBA при конвертации \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Справочник констант}
+% ============================================================
+
+\subsection{Холст PI Vision}
+
+\begin{longtable}{>{\ttfamily}p{3.5cm}p{2.5cm}p{7.5cm}}
+\toprule
+Константа & Значение & Описание \\
+\midrule
+\endhead
+PIV\_LEFT        & 11.34   & Левый отступ холста \\
+PIV\_TOP         & 61.23   & Верхний отступ холста \\
+PIV\_MAX\_WIDTH  & 1667.68 & Ширина дисплея PI Vision \\
+PIV\_MAX\_HEIGHT & 708.66  & Высота дисплея PI Vision \\
+PIV\_PARENT\_ID  & 4411    & ID родительского дисплея \\
+\bottomrule
+\end{longtable}
+
+\subsection{Геометрия линии}
+
+\begin{longtable}{>{\ttfamily}p{3.5cm}p{1.5cm}p{9cm}}
+\toprule
+Константа & Значение & Описание \\
+\midrule
+\endhead
+LINE\_PERP\_BASE  & 1.89 & Базовый перпендикулярный отступ \\
+LINE\_PERP\_INC   & 0.38 & Дополнительный отступ на единицу strokeWidth \\
+LINE\_ALONG\_BASE & 0.76 & Отступ вдоль оси \\
+LINE\_MIN\_BOX    & 0.5  & Минимальный размер ограничивающего прямоугольника \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\section{Известные ограничения}
+% ============================================================
+
+\begin{longtable}{p{4.5cm}p{9cm}}
+\toprule
+Проблема & Подробности \\
+\midrule
+\endhead
+Valve / Indicator        & Определяются, но конвертер не реализован; UNSUPPORTED \\
+Геометрия поворота       & Накапливается, но прямоугольник не поворачивается; экспорт 0.0 \\
+Точность шрифта          & Фиксированный масштаб 0.386; может не воспроизводить точно \\
+Извлечение DCS-тегов     & Только PointName, PV, OP; другие привязки не мигрируются \\
+MSHTML COM (32-бит)      & Может отличаться на 64-битном Excel \\
+Один файл за запуск      & Пакетная обработка не реализована \\
+\bottomrule
+\end{longtable}
+
+% ============================================================
+\vspace{2cm}
+\begin{center}
+\rule{8cm}{0.4pt}\\[0.3cm]
+\textit{Конец документации --- Инструмент миграции HTM $\rightarrow$ PDIX v4.3}
+\end{center}
+% ============================================================
+
+\end{document}
