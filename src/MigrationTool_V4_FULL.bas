@@ -67,9 +67,6 @@ Private Const TYPE_RECT         As String = "rect"
 Private Const TYPE_OVAL         As String = "oval"
 Private Const TYPE_TEXT         As String = "text"
 Private Const TYPE_VALUE        As String = "value"
-Private Const TYPE_POLYGON      As String = "polygon"
-Private Const TYPE_ROUNDRECT    As String = "roundrect"
-Private Const TYPE_WEDGE        As String = "wedge"
 Private Const TYPE_VALVE        As String = "valve"
 Private Const TYPE_INDICATOR    As String = "indicator"
 Private Const TYPE_UNKNOWN      As String = ""
@@ -111,10 +108,6 @@ Private g_lngStatMigrated     As Long
 Private g_lngStatUnsupported  As Long
 Private g_lngStatSkipped      As Long
 Private g_lngStatErrors       As Long
-
-' --- Canvas dimensions (DCS pixels, set by CalculateScaleRatio) ---
-Private g_dblCanvasW          As Double
-Private g_dblCanvasH          As Double
 
 
 ' ============================================================================
@@ -555,13 +548,8 @@ Private Sub CalculateScaleRatio(ByVal dictBg As Object)
 
     If dblW <= 0 Or dblH <= 0 Then
         g_dblScaleRatio = 1#
-        g_dblCanvasW = PIV_MAX_WIDTH
-        g_dblCanvasH = PIV_MAX_HEIGHT
         Exit Sub
     End If
-
-    g_dblCanvasW = dblW
-    g_dblCanvasH = dblH
 
     dblRW = PIV_MAX_WIDTH / dblW
     dblRH = PIV_MAX_HEIGHT / dblH
@@ -592,8 +580,6 @@ Private Sub TraverseFromPage(ByVal objDoc As Object)
     g_lngTotalDivs = objDivs.Length
 
     Set dictRoot = NewPropDict()
-    dictRoot("abs_width") = g_dblCanvasW
-    dictRoot("abs_height") = g_dblCanvasH
 
     TraverseNode objPage, dictRoot, 0
 End Sub
@@ -699,15 +685,6 @@ Private Function NewPropDict() As Object
     dict("dcs_tag") = ""
     dict("offset_left") = 0#
     dict("offset_top") = 0#
-    dict("unit_left") = "px"
-    dict("unit_top") = "px"
-    dict("unit_width") = "px"
-    dict("unit_height") = "px"
-    dict("abs_left") = 0#
-    dict("abs_top") = 0#
-    dict("abs_width") = 0#
-    dict("abs_height") = 0#
-    dict("pointtypes") = ""
 
     Set NewPropDict = dict
 End Function
@@ -723,11 +700,6 @@ Private Function MergeProperties(ByVal objNode As Object, _
     Dim dictRes As Object, dictOwn As Object
     Dim varKey  As Variant
 
-    Dim dblParentAbsL As Double, dblParentAbsT As Double
-    Dim dblParentAbsW As Double, dblParentAbsH As Double
-    Dim dblOwnLeft As Double, dblOwnTop As Double
-    Dim dblOwnW As Double, dblOwnH As Double
-
     Set dictRes = NewPropDict()
     For Each varKey In dictParent.Keys
         dictRes(varKey) = dictParent(varKey)
@@ -735,39 +707,6 @@ Private Function MergeProperties(ByVal objNode As Object, _
 
     Set dictOwn = ReadOwnProperties(objNode)
 
-    ' --- Resolve absolute DCS pixel coordinates (% resolved against parent size) ---
-    dblParentAbsL = SafeDbl(dictRes("abs_left"))
-    dblParentAbsT = SafeDbl(dictRes("abs_top"))
-    dblParentAbsW = SafeDbl(dictRes("abs_width"))
-    dblParentAbsH = SafeDbl(dictRes("abs_height"))
-
-    If SafeStr(dictOwn("unit_left")) = "%" Then
-        dblOwnLeft = SafeDbl(dictOwn("left")) / 100# * dblParentAbsW
-    Else
-        dblOwnLeft = SafeDbl(dictOwn("left"))
-    End If
-    If SafeStr(dictOwn("unit_top")) = "%" Then
-        dblOwnTop = SafeDbl(dictOwn("top")) / 100# * dblParentAbsH
-    Else
-        dblOwnTop = SafeDbl(dictOwn("top"))
-    End If
-    If SafeStr(dictOwn("unit_width")) = "%" Then
-        dblOwnW = SafeDbl(dictOwn("width")) / 100# * dblParentAbsW
-    Else
-        dblOwnW = SafeDbl(dictOwn("width"))
-    End If
-    If SafeStr(dictOwn("unit_height")) = "%" Then
-        dblOwnH = SafeDbl(dictOwn("height")) / 100# * dblParentAbsH
-    Else
-        dblOwnH = SafeDbl(dictOwn("height"))
-    End If
-
-    dictRes("abs_left") = dblParentAbsL + dblOwnLeft
-    dictRes("abs_top") = dblParentAbsT + dblOwnTop
-    dictRes("abs_width") = dblOwnW
-    dictRes("abs_height") = dblOwnH
-
-    ' --- Legacy accumulation (lines use offset_left/offset_top directly) ---
     dictRes("rotation") = SafeDbl(dictRes("rotation")) + SafeDbl(dictOwn("rotation"))
     dictRes("offset_left") = SafeDbl(dictRes("offset_left")) + SafeDbl(dictOwn("left"))
     dictRes("offset_top") = SafeDbl(dictRes("offset_top")) + SafeDbl(dictOwn("top"))
@@ -786,7 +725,6 @@ Private Function MergeProperties(ByVal objNode As Object, _
     OverrideIfPresent dictRes, dictOwn, "endarrow"
     OverrideIfPresent dictRes, dictOwn, "text"
     OverrideIfPresent dictRes, dictOwn, "dcs_tag"
-    OverrideIfPresent dictRes, dictOwn, "pointtypes"
 
     Set MergeProperties = dictRes
 End Function
@@ -817,7 +755,6 @@ Private Function ReadOwnProperties(ByVal objNode As Object) As Object
     Dim dict     As Object
     Dim strId    As String, strStyle As String
     Dim strHdx   As String, strType  As String
-    Dim strUL    As String, strUT As String, strUW As String, strUH As String
 
     Set dict = NewPropDict()
 
@@ -831,14 +768,10 @@ Private Function ReadOwnProperties(ByVal objNode As Object) As Object
     strType = DetectElementType(strId, strHdx, strStyle)
     dict("type") = strType
 
-    dict("left") = ParseStylePxUnit(strStyle, "left", strUL)
-    dict("unit_left") = strUL
-    dict("top") = ParseStylePxUnit(strStyle, "top", strUT)
-    dict("unit_top") = strUT
-    dict("width") = ParseStylePxUnit(strStyle, "width", strUW)
-    dict("unit_width") = strUW
-    dict("height") = ParseStylePxUnit(strStyle, "height", strUH)
-    dict("unit_height") = strUH
+    dict("left") = ParseStylePx(strStyle, "left")
+    dict("top") = ParseStylePx(strStyle, "top")
+    dict("width") = ParseStylePx(strStyle, "width")
+    dict("height") = ParseStylePx(strStyle, "height")
 
     dict("rotation") = ParseHdxNum(strHdx, "rotation")
 
@@ -850,7 +783,6 @@ Private Function ReadOwnProperties(ByVal objNode As Object) As Object
     dict("points") = ParseHdxStr(strHdx, "points")
     dict("startarrow") = ParseHdxNum(strHdx, "startarrow")
     dict("endarrow") = ParseHdxNum(strHdx, "endarrow")
-    dict("pointtypes") = ParseHdxStr(strHdx, "pointtypes")
 
     On Error Resume Next
     dict("text") = "" & objNode.innerText
@@ -953,16 +885,12 @@ Private Sub ConvertLeaf(ByVal objNode As Object, _
     Select Case strType
         Case TYPE_LINE, TYPE_POLYLINE
             strJson = ConvertLineToSymbol(dictMerged, strNote)
-        Case TYPE_RECT, TYPE_ROUNDRECT
+        Case TYPE_RECT
             strJson = ConvertRectToSymbol(dictMerged)
         Case TYPE_OVAL
             strJson = ConvertOvalToSymbol(dictMerged)
         Case TYPE_TEXT, TYPE_VALUE
             strJson = ConvertTextToSymbol(dictMerged)
-        Case TYPE_POLYGON
-            strJson = ConvertPolygonToSymbol(dictMerged)
-        Case TYPE_WEDGE
-            strJson = ConvertWedgeToSymbol(dictMerged)
         Case Else
             ' --- UNSUPPORTED: type not recognized or not handled ---
             g_lngStatUnsupported = g_lngStatUnsupported + 1
@@ -1142,10 +1070,12 @@ Private Function ConvertRectToSymbol(ByVal d As Object) As String
     Dim dblSW As Double
     Dim strFill As String, strStr As String, strName As String
 
-    dblX = PIV_LEFT + SafeDbl(d("abs_left")) * g_dblScaleRatio
-    dblY = PIV_TOP + SafeDbl(d("abs_top")) * g_dblScaleRatio
-    dblW = SafeDbl(d("abs_width")) * g_dblScaleRatio
-    dblH = SafeDbl(d("abs_height")) * g_dblScaleRatio
+    dblX = PIV_LEFT + (SafeDbl(d("offset_left")) + _
+                        SafeDbl(d("left"))) * g_dblScaleRatio
+    dblY = PIV_TOP + (SafeDbl(d("offset_top")) + _
+                       SafeDbl(d("top"))) * g_dblScaleRatio
+    dblW = SafeDbl(d("width")) * g_dblScaleRatio
+    dblH = SafeDbl(d("height")) * g_dblScaleRatio
     If dblW <= 0 Or dblH <= 0 Then Exit Function
 
     dblSW = SafeDbl(d("linewidth"))
@@ -1188,10 +1118,12 @@ Private Function ConvertTextToSymbol(ByVal d As Object) As String
     Dim strFill As String, strStr As String
     Dim strText As String, strName As String
 
-    dblX = PIV_LEFT + SafeDbl(d("abs_left")) * g_dblScaleRatio
-    dblY = PIV_TOP + SafeDbl(d("abs_top")) * g_dblScaleRatio
-    dblW = SafeDbl(d("abs_width")) * g_dblScaleRatio
-    dblH = SafeDbl(d("abs_height")) * g_dblScaleRatio
+    dblX = PIV_LEFT + (SafeDbl(d("offset_left")) + _
+                        SafeDbl(d("left"))) * g_dblScaleRatio
+    dblY = PIV_TOP + (SafeDbl(d("offset_top")) + _
+                       SafeDbl(d("top"))) * g_dblScaleRatio
+    dblW = SafeDbl(d("width")) * g_dblScaleRatio
+    dblH = SafeDbl(d("height")) * g_dblScaleRatio
     If dblW <= 0 Then dblW = 50
     If dblH <= 0 Then dblH = 16
 
@@ -1240,188 +1172,6 @@ Private Function BuildArrowsJson(ByVal lngStart As Long, _
 
     BuildArrowsJson = "{""Start"":""" & strSt & _
                       """,""End"":""" & strEd & """}"
-End Function
-
-
-' ---------------------------------------------------------------
-'  ConvertPolygonFromPoints : shared core for polygon and wedge.
-'  Points in d("points") are space-separated pairs in 0-100
-'  normalized space relative to the element's own bounding box.
-'  The element's absolute DCS position/size come from abs_*.
-' ---------------------------------------------------------------
-Private Function ConvertPolygonFromPoints(ByVal d As Object, _
-                                           ByVal strSymType As String) As String
-
-    Dim strRawPts As String
-    Dim arrTok()  As String
-    Dim lngTok    As Long, lngPts As Long, lngI As Long
-    Dim dblAbsL   As Double, dblAbsT As Double
-    Dim dblAbsW   As Double, dblAbsH As Double
-    Dim arrPX()   As Double, arrPY() As Double
-    Dim dblNX     As Double, dblNY As Double
-    Dim dblXmin   As Double, dblXmax As Double
-    Dim dblYmin   As Double, dblYmax As Double
-    Dim dblBLeft  As Double, dblBTop As Double
-    Dim dblBW     As Double, dblBH As Double
-    Dim strPtsOut As String, strFill As String, strStr As String
-    Dim dblSW     As Double
-    Dim strName   As String
-
-    strRawPts = Trim(SafeStr(d("points")))
-    If strRawPts = "" Then Exit Function
-
-    arrTok = Split(strRawPts, " ")
-    lngTok = UBound(arrTok) - LBound(arrTok) + 1
-    If lngTok < 6 Or (lngTok Mod 2) <> 0 Then Exit Function
-
-    dblAbsL = SafeDbl(d("abs_left"))
-    dblAbsT = SafeDbl(d("abs_top"))
-    dblAbsW = SafeDbl(d("abs_width"))
-    dblAbsH = SafeDbl(d("abs_height"))
-    If dblAbsW <= 0 Or dblAbsH <= 0 Then Exit Function
-
-    lngPts = lngTok \ 2
-    ReDim arrPX(lngPts - 1)
-    ReDim arrPY(lngPts - 1)
-
-    For lngI = 0 To lngPts - 1
-        dblNX = SafeDbl(arrTok(2 * lngI))
-        dblNY = SafeDbl(arrTok(2 * lngI + 1))
-        arrPX(lngI) = PIV_LEFT + (dblAbsL + dblNX / 100# * dblAbsW) * g_dblScaleRatio
-        arrPY(lngI) = PIV_TOP + (dblAbsT + dblNY / 100# * dblAbsH) * g_dblScaleRatio
-    Next lngI
-
-    dblXmin = arrPX(0): dblXmax = arrPX(0)
-    dblYmin = arrPY(0): dblYmax = arrPY(0)
-    For lngI = 1 To lngPts - 1
-        If arrPX(lngI) < dblXmin Then dblXmin = arrPX(lngI)
-        If arrPX(lngI) > dblXmax Then dblXmax = arrPX(lngI)
-        If arrPY(lngI) < dblYmin Then dblYmin = arrPY(lngI)
-        If arrPY(lngI) > dblYmax Then dblYmax = arrPY(lngI)
-    Next lngI
-
-    dblBLeft = dblXmin
-    dblBTop = dblYmin
-    dblBW = dblXmax - dblXmin
-    dblBH = dblYmax - dblYmin
-    If dblBW < 0.5 Then dblBW = 0.5
-    If dblBH < 0.5 Then dblBH = 0.5
-
-    strPtsOut = ""
-    For lngI = 0 To lngPts - 1
-        If lngI > 0 Then strPtsOut = strPtsOut & " "
-        strPtsOut = strPtsOut & _
-            FmtDbl(arrPX(lngI) - dblBLeft) & "," & _
-            FmtDbl(arrPY(lngI) - dblBTop)
-    Next lngI
-
-    dblSW = SafeDbl(d("linewidth"))
-    If dblSW < 1 Then dblSW = 1
-
-    strFill = NormalizeColorToRgba(SafeStr(d("fillcolor")))
-    If strFill = "" Then strFill = NormalizeColorToRgba(DEFAULT_BG_COLOR)
-    strStr = NormalizeColorToRgba(SafeStr(d("linecolor")))
-    If strStr = "" Then strStr = DEFAULT_LINE_COLOR
-
-    strName = "Symbol" & (g_lngSymIdx + 1)
-
-    ConvertPolygonFromPoints = _
-        "{""Name"":""" & strName & """,""SymbolType"":""" & strSymType & """," & _
-        """Configuration"":{" & _
-        """Left"":" & FmtDbl(dblBLeft) & _
-        ",""Top"":" & FmtDbl(dblBTop) & _
-        ",""Width"":" & FmtDbl(dblBW) & _
-        ",""Height"":" & FmtDbl(dblBH) & _
-        ",""Fill"":""" & strFill & """" & _
-        ",""Stroke"":""" & strStr & """" & _
-        ",""StrokeWidth"":" & FmtDbl(dblSW) & _
-        ",""Rotation"":0.0" & _
-        ",""Points"":""" & strPtsOut & """" & _
-        ",""Arrows"":{""Type"":0,""Start"":false,""End"":false}}}"
-End Function
-
-
-Private Function ConvertPolygonToSymbol(ByVal d As Object) As String
-    ConvertPolygonToSymbol = ConvertPolygonFromPoints(d, "polygon")
-End Function
-
-
-' ---------------------------------------------------------------
-'  FilterWedgePoints : remove the second path segment from wedge
-'  point data.  The wedge PointTypes field uses: m=move, l=line,
-'  lx=close-path (no coord).  The second "m" starts a degenerate
-'  out-of-bounds segment (e.g. "220 50") that must be stripped.
-' ---------------------------------------------------------------
-Private Function FilterWedgePoints(ByVal strPts As String, _
-                                    ByVal strTypes As String) As String
-
-    Dim arrTypes()  As String, arrPts() As String
-    Dim lngI        As Long, lngMCount As Long
-    Dim lngCoordIdx As Long, lngLast As Long
-    Dim strT        As String, strOut As String
-
-    strTypes = Trim(strTypes)
-    strPts = Trim(strPts)
-    If strTypes = "" Or strPts = "" Then
-        FilterWedgePoints = strPts: Exit Function
-    End If
-
-    arrTypes = Split(strTypes, " ")
-    arrPts = Split(strPts, " ")
-
-    lngMCount = 0
-    lngCoordIdx = 0
-
-    For lngI = 0 To UBound(arrTypes)
-        strT = LCase(Trim(arrTypes(lngI)))
-        Select Case strT
-            Case "m"
-                lngMCount = lngMCount + 1
-                If lngMCount = 2 Then Exit For
-                lngCoordIdx = lngCoordIdx + 2
-            Case "l"
-                lngCoordIdx = lngCoordIdx + 2
-            Case "lx"
-                ' close-path, no coordinate consumed
-        End Select
-    Next lngI
-
-    lngLast = lngCoordIdx - 1
-    If lngLast > UBound(arrPts) Then lngLast = UBound(arrPts)
-
-    strOut = ""
-    For lngI = 0 To lngLast
-        If lngI > 0 Then strOut = strOut & " "
-        strOut = strOut & arrPts(lngI)
-    Next lngI
-
-    FilterWedgePoints = strOut
-End Function
-
-
-' ---------------------------------------------------------------
-'  ConvertWedgeToSymbol : approximate wedge arc as polygon.
-'  Filters out the degenerate second path segment, then delegates
-'  to ConvertPolygonFromPoints.
-' ---------------------------------------------------------------
-Private Function ConvertWedgeToSymbol(ByVal d As Object) As String
-
-    Dim dictCopy As Object
-    Dim varKey   As Variant
-    Dim strPts   As String, strTypes As String
-
-    strPts = SafeStr(d("points"))
-    strTypes = SafeStr(d("pointtypes"))
-    strPts = FilterWedgePoints(strPts, strTypes)
-
-    Set dictCopy = CreateObject("Scripting.Dictionary")
-    dictCopy.CompareMode = 1
-    For Each varKey In d.Keys
-        dictCopy(varKey) = d(varKey)
-    Next varKey
-    dictCopy("points") = strPts
-
-    ConvertWedgeToSymbol = ConvertPolygonFromPoints(dictCopy, "polygon")
 End Function
 
 
@@ -2006,51 +1756,6 @@ Private Function ParseStylePx(ByVal strStyle As String, _
     strVal = Trim(Mid(strStyle, lngStart, lngEnd - lngStart))
     strVal = Replace(strVal, ",", ".")
     If IsNumeric(strVal) Then ParseStylePx = CDbl(strVal)
-End Function
-
-
-' ---------------------------------------------------------------
-'  ParseStylePxUnit : like ParseStylePx but also returns the unit
-'  ("px" or "%") via the strUnit out-param.
-' ---------------------------------------------------------------
-Private Function ParseStylePxUnit(ByVal strStyle As String, _
-                                   ByVal strProp As String, _
-                                   ByRef strUnit As String) As Double
-
-    Dim lngStart As Long, lngEnd As Long
-    Dim strCh    As String, strVal As String
-
-    strUnit = "px"
-    lngStart = InStr(1, strStyle, strProp & ":", vbTextCompare)
-    If lngStart = 0 Then Exit Function
-
-    lngStart = lngStart + Len(strProp) + 1
-    Do While lngStart <= Len(strStyle)
-        strCh = Mid(strStyle, lngStart, 1)
-        If strCh <> " " And strCh <> vbTab Then Exit Do
-        lngStart = lngStart + 1
-    Loop
-
-    lngEnd = lngStart
-    Do While lngEnd <= Len(strStyle)
-        strCh = Mid(strStyle, lngEnd, 1)
-        If (strCh >= "0" And strCh <= "9") Or _
-           strCh = "." Or strCh = "-" Then
-            lngEnd = lngEnd + 1
-        Else
-            Exit Do
-        End If
-    Loop
-
-    strVal = Trim(Mid(strStyle, lngStart, lngEnd - lngStart))
-    strVal = Replace(strVal, ",", ".")
-    If Not IsNumeric(strVal) Then Exit Function
-
-    If lngEnd <= Len(strStyle) Then
-        If Mid(strStyle, lngEnd, 1) = "%" Then strUnit = "%"
-    End If
-
-    ParseStylePxUnit = CDbl(strVal)
 End Function
 
 
