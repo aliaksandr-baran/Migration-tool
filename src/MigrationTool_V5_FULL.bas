@@ -14,22 +14,38 @@ Option Explicit
 '    modConfig   -- reads ThisWorkbook sheets Inputs/Screens/Styles/HDX
 '    modInit_V4  -- creates output folder and Report .xlsx workbook
 '
-'  VERSION : 5.0 — polygon / roundrect / wedge (valve shapes)
+'  VERSION : 5.0 — recursive leaf-only migration + group-and-rotate
 '
-'  ARCHITECTURE NOTES
+'  ARCHITECTURE NOTES  (ported from legacy ProcessBook read_html)
 '  ------------------
 '  - DOM parser : MSHTML in-process via CreateObject("htmlfile")
 '  - PreParseBehaviors() runs BEFORE DOM build to capture BEHAVIOR tokens
-'  - TraverseNode() = recursive walker with leaf/container rule:
-'        0 DIV children   -> leaf       -> write to PDIX JSON
-'        1+ DIV children  -> container  -> only inherit + recurse
-'  - Property inheritance: LineColor, LineWidth, FillColor, FontSize cascade;
-'        Rotation, offset_left, offset_top accumulate.
+'  - TraverseNode() = recursive walker that RETURNS the collection of
+'    symbol names produced by a node + its subtree.  Leaf/container rule:
+'        0 DIV children   -> leaf      -> draw ONE symbol (its name returned)
+'        1+ DIV children  -> container -> inherit + recurse; never drawn
+'    "Draw only leaves, no parents" -- containers contribute nothing of
+'    their own, only their leaf descendants.
+'  - Rotation = GROUP-AND-ROTATE (legacy):
+'        * children are recursed with rotation reset to 0 (base angle)
+'        * a rotated container wraps its subtree's symbols in a PDIX
+'          "group" symbol and rotates the group
+'        * a single rotated leaf is rotated in place
+'        * rotation is NOT inherited; each node owns its own
+'        * NormalizeRotation maps DCS angle to PI Vision (360 - a); the
+'          HDX -1 sentinel means "unset" -> 0
+'  - Coordinates: % CSS resolved against parent abs size; left/top
+'    accumulate down the tree (abs_left/abs_top), width/height replace.
+'  - Property inheritance: LineColor, LineWidth, FillColor, FontSize,
+'    FontColor cascade parent -> child.
 '  - Line vs polyline: 4 point tokens = line, 6+ = polyline
 '  - Bounding box of a line = point extents +/- stroke-width margin
+'  - Every emitted symbol records its PIV bounding box so a parent
+'    group can compute the union box of its children.
 '  - FmtDbl() forces a period as decimal separator (SK/CZ locale fix)
 '  - HTM is read CP1250, PDIX is written UTF-8 without BOM
 '  - PDIX "Name" field = description from Screens sheet (EN > SK > basename)
+'  - Mapping/TreeView/Errors/Summary report sheets = debug + audit trail
 '
 '  V4.3 OUTPUTS
 '  ------------
@@ -94,6 +110,28 @@ Private g_arrSymbols()   As String      ' PDIX symbol JSON accumulator
 Private g_lngSymIdx      As Long
 Private g_lngProcessed   As Long
 Private g_lngTotalDivs   As Long
+
+' --- Symbol naming + bounding-box registry (for group-and-rotate) ---
+' Every emitted symbol (leaf or group) gets a unique sequential name and
+' has its PIV-space bounding box recorded so a parent group can compute the
+' union box of its children.  Names are referenced by group "Children".
+Private g_lngNameCtr     As Long        ' running symbol counter (Symbol0 = bg)
+Private g_dictSymL       As Object      ' name -> Left   (PIV space)
+Private g_dictSymT       As Object      ' name -> Top
+Private g_dictSymW       As Object      ' name -> Width
+Private g_dictSymH       As Object      ' name -> Height
+
+' --- Per-conversion scratch: the last leaf's bounding box (PIV space) ---
+' Set by every ConvertXxxToSymbol() just before it returns, read back by
+' ConvertLeaf() so it can register the box without re-parsing the JSON.
+Private g_dblLastL       As Double
+Private g_dblLastT       As Double
+Private g_dblLastW       As Double
+Private g_dblLastH       As Double
+
+' --- Name the current ConvertXxxToSymbol() should bake into its JSON.
+'     Set by ConvertLeaf()/EmitGroup() before dispatch. ---
+Private g_strCurName     As String
 
 ' --- Tracking buffers (written to sheets in batch at end of run) ---
 Private g_arrTreeRows()  As Variant     ' 2D buffer for TreeView sheet
@@ -239,6 +277,17 @@ Private Sub ResetCounters()
     g_lngStatUnsupported = 0
     g_lngStatSkipped = 0
     g_lngStatErrors = 0
+
+    ' --- Symbol registry (Symbol0 is reserved for the background) ---
+    g_lngNameCtr = 0
+    Set g_dictSymL = CreateObject("Scripting.Dictionary")
+    Set g_dictSymT = CreateObject("Scripting.Dictionary")
+    Set g_dictSymW = CreateObject("Scripting.Dictionary")
+    Set g_dictSymH = CreateObject("Scripting.Dictionary")
+    g_dictSymL.CompareMode = 1
+    g_dictSymT.CompareMode = 1
+    g_dictSymW.CompareMode = 1
+    g_dictSymH.CompareMode = 1
 End Sub
 
 
@@ -583,6 +632,7 @@ Private Sub TraverseFromPage(ByVal objDoc As Object)
     Dim objPage  As Object
     Dim objDivs  As Object
     Dim dictRoot As Object
+    Dim colDummy As Collection
 
     Set objPage = objDoc.getElementById("Page")
     If objPage Is Nothing Then Set objPage = objDoc.body
@@ -595,40 +645,69 @@ Private Sub TraverseFromPage(ByVal objDoc As Object)
     dictRoot("abs_width") = g_dblCanvasW
     dictRoot("abs_height") = g_dblCanvasH
 
-    TraverseNode objPage, dictRoot, 0
+    ' The page root has no rotation, so the returned collection of top-level
+    ' symbol names is simply discarded -- every symbol is already registered.
+    Set colDummy = TraverseNode(objPage, dictRoot, 0)
 End Sub
 
 
 ' ---------------------------------------------------------------
-'  TraverseNode : recursive heart of the converter (V4.1).
-'  - read own props + merge with inherited
-'  - log row to TreeView buffer
-'  - if leaf -> ConvertLeaf (which logs Mapping)
-'  - else    -> recurse into DIV children
+'  TraverseNode : recursive heart of the converter (V5).
+'
+'  Returns a Collection of the PDIX symbol *names* produced by this
+'  node and its whole subtree.  This is what makes "draw only leaves"
+'  and "rotation via groups" work together (legacy read_html logic):
+'
+'    - LEAF (0 DIV children) -> ConvertLeaf draws one symbol; the
+'      collection holds that single name.
+'    - CONTAINER -> recurse into DIV children, gathering every leaf
+'      name from the subtree.  Containers never draw themselves.
+'
+'  Rotation (group-and-rotate, ported from legacy):
+'    - Children are always traversed with rotation reset to 0 so they
+'      are emitted at base orientation.
+'    - If THIS node carries a nonzero rotation and produced >= 1
+'      symbols, those symbols are wrapped in a PDIX "group" symbol and
+'      the group is rotated.  The group name replaces the children in
+'      what we hand back to our own parent.
+'    - A single rotated leaf is rotated in place (no group needed),
+'      mirroring legacy's colGroup.Count = 1 branch.
 ' ---------------------------------------------------------------
-Private Sub TraverseNode(ByVal objNode As Object, _
-                          ByVal dictParent As Object, _
-                          ByVal lngDepth As Long)
+Private Function TraverseNode(ByVal objNode As Object, _
+                              ByVal dictParent As Object, _
+                              ByVal lngDepth As Long) As Collection
 
     Dim dictMerged   As Object
+    Dim dictChildIn  As Object
     Dim objChildren  As Object
     Dim lngChildCnt  As Long
     Dim objChild     As Object
     Dim lngI         As Long
     Dim strRole      As String
     Dim strTagName   As String
+    Dim dblRot       As Double
+    Dim strLeafName  As String
+    Dim colNames     As Collection
+    Dim colSub       As Collection
+    Dim varNm        As Variant
+    Dim strGroupName As String
 
-    If objNode Is Nothing Then Exit Sub
+    Set colNames = New Collection
+    If objNode Is Nothing Then
+        Set TraverseNode = colNames
+        Exit Function
+    End If
 
     g_lngStatNodes = g_lngStatNodes + 1
 
     ' --- 1. Build merged property dict (own + inherited) ---
     Set dictMerged = MergeProperties(objNode, dictParent)
 
-    ' --- 2. Read this node's tag name (DIV / BODY / SCRIPT / ...) ---
+    ' --- 2. Tag name + this node's own rotation ---
     On Error Resume Next
     strTagName = "" & objNode.tagName
     On Error GoTo 0
+    dblRot = NormalizeRotation(SafeDbl(dictMerged("rotation")))
 
     ' --- 3. Count DIV children directly under this node ---
     Set objChildren = objNode.Children
@@ -648,18 +727,36 @@ Private Sub TraverseNode(ByVal objNode As Object, _
 
     ' --- 6. Leaf vs container action ---
     If lngChildCnt = 0 Then
-        ConvertLeaf objNode, dictMerged, strTagName, lngDepth
+        ' A leaf carries its own rotation directly (legacy: 1-symbol branch).
+        strLeafName = ConvertLeaf(objNode, dictMerged, strTagName, lngDepth, dblRot)
+        If strLeafName <> "" Then colNames.Add strLeafName
     Else
-        ' --- Containers : log to Mapping sheet as CONTAINER passthrough ---
         LogMapping dictMerged, strTagName, "CONTAINER", _
                    STATUS_CONTAINER, "", "passes properties to children"
+
+        ' Children inherit everything EXCEPT rotation: a rotated container
+        ' rotates its assembled group, so descendants stay at base angle.
+        Set dictChildIn = CloneDict(dictMerged)
+        dictChildIn("rotation") = 0#
 
         For lngI = 0 To objChildren.Length - 1
             Set objChild = objChildren(lngI)
             If TagIsDiv(objChild) Then
-                TraverseNode objChild, dictMerged, lngDepth + 1
+                Set colSub = TraverseNode(objChild, dictChildIn, lngDepth + 1)
+                For Each varNm In colSub
+                    colNames.Add varNm
+                Next varNm
             End If
         Next lngI
+
+        ' Group-and-rotate: if this container is rotated, wrap the subtree.
+        If dblRot <> 0 And colNames.Count >= 1 Then
+            strGroupName = EmitGroup(colNames, dblRot, dictMerged, strTagName)
+            If strGroupName <> "" Then
+                Set colNames = New Collection
+                colNames.Add strGroupName
+            End If
+        End If
     End If
 
     ' --- 7. Cooperative yield to Excel UI ---
@@ -669,7 +766,9 @@ Private Sub TraverseNode(ByVal objNode As Object, _
             g_lngProcessed & " / " & g_lngTotalDivs
         DoEvents
     End If
-End Sub
+
+    Set TraverseNode = colNames
+End Function
 
 
 ' ---------------------------------------------------------------
@@ -708,6 +807,8 @@ Private Function NewPropDict() As Object
     dict("abs_width") = 0#
     dict("abs_height") = 0#
     dict("pointtypes") = ""
+    dict("fontsize") = 0#
+    dict("fontcolor") = ""
 
     Set NewPropDict = dict
 End Function
@@ -767,8 +868,12 @@ Private Function MergeProperties(ByVal objNode As Object, _
     dictRes("abs_width") = dblOwnW
     dictRes("abs_height") = dblOwnH
 
-    ' --- Legacy accumulation (lines use offset_left/offset_top directly) ---
-    dictRes("rotation") = SafeDbl(dictRes("rotation")) + SafeDbl(dictOwn("rotation"))
+    ' --- Rotation does NOT inherit: each node owns its rotation, which is
+    '     applied to its own group/leaf.  TraverseNode already zeroes the
+    '     rotation it passes down to children (group-and-rotate model). ---
+    dictRes("rotation") = SafeDbl(dictOwn("rotation"))
+
+    ' --- offset_left/top still accumulate (lines read them directly) ---
     dictRes("offset_left") = SafeDbl(dictRes("offset_left")) + SafeDbl(dictOwn("left"))
     dictRes("offset_top") = SafeDbl(dictRes("offset_top")) + SafeDbl(dictOwn("top"))
 
@@ -787,6 +892,8 @@ Private Function MergeProperties(ByVal objNode As Object, _
     OverrideIfPresent dictRes, dictOwn, "text"
     OverrideIfPresent dictRes, dictOwn, "dcs_tag"
     OverrideIfPresent dictRes, dictOwn, "pointtypes"
+    OverrideIfPresent dictRes, dictOwn, "fontsize"
+    OverrideIfPresent dictRes, dictOwn, "fontcolor"
 
     Set MergeProperties = dictRes
 End Function
@@ -851,6 +958,13 @@ Private Function ReadOwnProperties(ByVal objNode As Object) As Object
     dict("startarrow") = ParseHdxNum(strHdx, "startarrow")
     dict("endarrow") = ParseHdxNum(strHdx, "endarrow")
     dict("pointtypes") = ParseHdxStr(strHdx, "pointtypes")
+
+    ' --- Font size from CSS (pt as-is, px * 0.75; legacy convention) ---
+    dict("fontsize") = ParseStyleFontSize(strStyle)
+
+    ' --- Text glyph colour from CSS "color" (statictext Fill).
+    '     Boundary-safe: avoids matching inside "background-color". ---
+    dict("fontcolor") = ParseStyleColorBoundary(strStyle, "color")
 
     On Error Resume Next
     dict("text") = "" & objNode.innerText
@@ -934,12 +1048,15 @@ End Function
 ' ============================================================================
 
 ' ---------------------------------------------------------------
-'  ConvertLeaf : dispatch on type and log outcome to Mapping sheet.
+'  ConvertLeaf : dispatch on type, register the symbol + its bounding
+'  box, log to Mapping, and RETURN the symbol's name (or "").
+'  dblRot is the leaf's own PDIX rotation (already normalized).
 ' ---------------------------------------------------------------
-Private Sub ConvertLeaf(ByVal objNode As Object, _
-                         ByVal dictMerged As Object, _
-                         ByVal strTagName As String, _
-                         ByVal lngDepth As Long)
+Private Function ConvertLeaf(ByVal objNode As Object, _
+                             ByVal dictMerged As Object, _
+                             ByVal strTagName As String, _
+                             ByVal lngDepth As Long, _
+                             ByVal dblRot As Double) As String
 
     Dim strType    As String
     Dim strJson    As String
@@ -949,6 +1066,13 @@ Private Sub ConvertLeaf(ByVal objNode As Object, _
     On Error GoTo HandleError
 
     strType = LCase(SafeStr(dictMerged("type")))
+
+    ' A single leaf carries its own rotation directly (legacy 1-symbol path).
+    dictMerged("rotation") = dblRot
+
+    ' Reserve the name up-front so the JSON bakes it in.
+    strSymName = NextSymbolName()
+    g_strCurName = strSymName
 
     Select Case strType
         Case TYPE_LINE, TYPE_POLYLINE
@@ -968,7 +1092,7 @@ Private Sub ConvertLeaf(ByVal objNode As Object, _
             g_lngStatUnsupported = g_lngStatUnsupported + 1
             LogMapping dictMerged, strTagName, "LEAF", STATUS_UNSUPPORTED, _
                        "", "type='" & SafeStr(dictMerged("type")) & "' not handled"
-            Exit Sub
+            Exit Function
     End Select
 
     If strJson = "" Then
@@ -978,26 +1102,27 @@ Private Sub ConvertLeaf(ByVal objNode As Object, _
         If strNote = "" Then strNote = "conversion returned empty"
         LogMapping dictMerged, strTagName, "LEAF", STATUS_SKIPPED, _
                    "", strNote
-        Exit Sub
+        Exit Function
     End If
 
-    ' --- MIGRATED: attach symbol JSON ---
+    ' --- MIGRATED: store JSON + register bounding box under the name ---
     EnsureSymCapacity
     g_arrSymbols(g_lngSymIdx) = strJson
     g_lngSymIdx = g_lngSymIdx + 1
-    strSymName = "Symbol" & g_lngSymIdx
+    RegisterSymbol strSymName, g_dblLastL, g_dblLastT, g_dblLastW, g_dblLastH
 
     g_lngStatMigrated = g_lngStatMigrated + 1
     LogMapping dictMerged, strTagName, "LEAF", STATUS_MIGRATED, _
                strSymName, ""
-    Exit Sub
+    ConvertLeaf = strSymName
+    Exit Function
 
 HandleError:
     g_lngStatErrors = g_lngStatErrors + 1
     LogMapping dictMerged, strTagName, "LEAF", STATUS_ERROR, _
                "", "Err " & Err.Number & ": " & Err.Description
     Err.Clear
-End Sub
+End Function
 
 
 Private Sub EnsureSymCapacity()
@@ -1005,6 +1130,154 @@ Private Sub EnsureSymCapacity()
         ReDim Preserve g_arrSymbols(UBound(g_arrSymbols) * 2 + 1)
     End If
 End Sub
+
+
+' ---------------------------------------------------------------
+'  NextSymbolName : hand out the next unique "SymbolN" name.
+'  Symbol0 is reserved for the background, so the first leaf is
+'  Symbol1 (g_lngNameCtr starts at 0 and is pre-incremented).
+' ---------------------------------------------------------------
+Private Function NextSymbolName() As String
+    g_lngNameCtr = g_lngNameCtr + 1
+    NextSymbolName = "Symbol" & g_lngNameCtr
+End Function
+
+
+' ---------------------------------------------------------------
+'  RegisterSymbol : record a symbol's PIV-space bounding box so a
+'  parent group can later compute the union box of its children.
+' ---------------------------------------------------------------
+Private Sub RegisterSymbol(ByVal strName As String, _
+                            ByVal dblL As Double, ByVal dblT As Double, _
+                            ByVal dblW As Double, ByVal dblH As Double)
+    g_dictSymL(strName) = dblL
+    g_dictSymT(strName) = dblT
+    g_dictSymW(strName) = dblW
+    g_dictSymH(strName) = dblH
+End Sub
+
+
+' ---------------------------------------------------------------
+'  CloneDict : shallow copy of a Scripting.Dictionary (TextCompare).
+' ---------------------------------------------------------------
+Private Function CloneDict(ByVal dictSrc As Object) As Object
+    Dim dictRes As Object, varKey As Variant
+    Set dictRes = CreateObject("Scripting.Dictionary")
+    dictRes.CompareMode = 1
+    For Each varKey In dictSrc.Keys
+        dictRes(varKey) = dictSrc(varKey)
+    Next varKey
+    Set CloneDict = dictRes
+End Function
+
+
+' ---------------------------------------------------------------
+'  NormalizeRotation : DCS rotation -> PDIX rotation.
+'  Legacy applied compos.Rotation = 360 - rotation (ProcessBook
+'  rotates counter-clockwise; PI Vision clockwise).  We reproduce
+'  that mapping and clamp into [0,360).
+' ---------------------------------------------------------------
+Private Function NormalizeRotation(ByVal dblRaw As Double) As Double
+    Dim dblR As Double
+    ' DCS rotation is 0..360; a negative value (e.g. -1) is the HDX
+    ' "unset" sentinel and means no rotation.
+    If dblRaw < 0 Then
+        NormalizeRotation = 0#
+        Exit Function
+    End If
+    dblR = dblRaw - Int(dblRaw / 360#) * 360#   ' raw mod 360, >= 0
+    If dblR = 0 Then
+        NormalizeRotation = 0#
+    Else
+        NormalizeRotation = 360# - dblR
+    End If
+End Function
+
+
+' ---------------------------------------------------------------
+'  EmitGroup : wrap a set of already-emitted child symbol names in a
+'  PDIX "group" symbol and apply rotation to it (legacy group-and-
+'  rotate).  Computes the union bounding box of the children, stores
+'  the group JSON, registers the group's own box, and returns its
+'  name.  The group becomes the single handle its parent sees.
+' ---------------------------------------------------------------
+Private Function EmitGroup(ByVal colNames As Collection, _
+                            ByVal dblRot As Double, _
+                            ByVal dictMerged As Object, _
+                            ByVal strTagName As String) As String
+
+    Dim varNm     As Variant
+    Dim strNm     As String
+    Dim dblL As Double, dblT As Double, dblR As Double, dblB As Double
+    Dim dblCL As Double, dblCT As Double, dblCR As Double, dblCB As Double
+    Dim blnFirst  As Boolean
+    Dim strChildren As String
+    Dim strGrpName  As String
+    Dim strJson     As String
+
+    On Error GoTo HandleError
+
+    If colNames Is Nothing Then Exit Function
+    If colNames.Count < 1 Then Exit Function
+
+    ' --- Union bounding box over all children (PIV space) ---
+    blnFirst = True
+    strChildren = ""
+    For Each varNm In colNames
+        strNm = CStr(varNm)
+        If g_dictSymL.Exists(strNm) Then
+            dblCL = SafeDbl(g_dictSymL(strNm))
+            dblCT = SafeDbl(g_dictSymT(strNm))
+            dblCR = dblCL + SafeDbl(g_dictSymW(strNm))
+            dblCB = dblCT + SafeDbl(g_dictSymH(strNm))
+            If blnFirst Then
+                dblL = dblCL: dblT = dblCT: dblR = dblCR: dblB = dblCB
+                blnFirst = False
+            Else
+                If dblCL < dblL Then dblL = dblCL
+                If dblCT < dblT Then dblT = dblCT
+                If dblCR > dblR Then dblR = dblCR
+                If dblCB > dblB Then dblB = dblCB
+            End If
+        End If
+        If strChildren <> "" Then strChildren = strChildren & ","
+        strChildren = strChildren & """" & EscapeJson(strNm) & """"
+    Next varNm
+
+    If blnFirst Then Exit Function   ' no child had a registered box
+
+    strGrpName = NextSymbolName()
+
+    strJson = _
+        "{""Name"":""" & strGrpName & """,""SymbolType"":""group""," & _
+        """Configuration"":{" & _
+        """Left"":" & FmtDbl(dblL) & _
+        ",""Top"":" & FmtDbl(dblT) & _
+        ",""Width"":" & FmtDbl(dblR - dblL) & _
+        ",""Height"":" & FmtDbl(dblB - dblT) & _
+        ",""HideThumbnail"":true" & _
+        ",""Fill"":""rgba(0,0,0,0)""" & _
+        ",""Rotation"":" & FmtDbl(dblRot) & _
+        ",""Children"":[" & strChildren & "]}}"
+
+    EnsureSymCapacity
+    g_arrSymbols(g_lngSymIdx) = strJson
+    g_lngSymIdx = g_lngSymIdx + 1
+    RegisterSymbol strGrpName, dblL, dblT, dblR - dblL, dblB - dblT
+
+    g_lngStatMigrated = g_lngStatMigrated + 1
+    LogMapping dictMerged, strTagName, "GROUP", STATUS_MIGRATED, _
+               strGrpName, "rotated group of " & colNames.Count & " symbol(s)"
+
+    EmitGroup = strGrpName
+    Exit Function
+
+HandleError:
+    g_lngStatErrors = g_lngStatErrors + 1
+    LogMapping dictMerged, strTagName, "GROUP", STATUS_ERROR, _
+               "", "Err " & Err.Number & ": " & Err.Description
+    Err.Clear
+End Function
 
 
 ' ---------------------------------------------------------------
@@ -1090,7 +1363,11 @@ Private Function ConvertLineToSymbol(ByVal d As Object, _
     strArrows = BuildArrowsJson(SafeLng(d("startarrow")), _
                                 SafeLng(d("endarrow")))
 
-    strName = "Symbol" & (g_lngSymIdx + 1)
+    strName = g_strCurName
+
+    ' Record bounding box (PIV space) for parent group union.
+    g_dblLastL = dblBLeft: g_dblLastT = dblBTop
+    g_dblLastW = dblBW:    g_dblLastH = dblBH
 
     If lngPts = 2 Then
         Dim dblP1X As Double, dblP1Y As Double
@@ -1104,7 +1381,7 @@ Private Function ConvertLineToSymbol(ByVal d As Object, _
             ",""Stroke"":""" & strLineCol & """" & _
             ",""StrokeWidth"":" & FmtDbl(dblSW) & _
             ",""StrokeStyle"":""""" & _
-            ",""Rotation"":0.0" & _
+            ",""Rotation"":" & FmtDbl(SafeDbl(d("rotation"))) & _
             ",""Fill"":""" & strLineCol & """" & _
             ",""Points"":[{""X"":" & FmtDbl(dblP1X) & _
             ",""Y"":" & FmtDbl(dblP1Y) & "}," & _
@@ -1128,7 +1405,7 @@ Private Function ConvertLineToSymbol(ByVal d As Object, _
             ",""Stroke"":""" & strLineCol & """" & _
             ",""StrokeWidth"":" & FmtDbl(dblSW) & _
             ",""StrokeStyle"":""""" & _
-            ",""Rotation"":0.0" & _
+            ",""Rotation"":" & FmtDbl(SafeDbl(d("rotation"))) & _
             ",""Points"":""" & strPtsOut & """" & _
             ",""Arrows"":" & strArrows & "}}"
     End If
@@ -1156,7 +1433,10 @@ Private Function ConvertRectToSymbol(ByVal d As Object) As String
     strStr = NormalizeColorToRgba(SafeStr(d("linecolor")))
     If strStr = "" Then strStr = DEFAULT_LINE_COLOR
 
-    strName = "Symbol" & (g_lngSymIdx + 1)
+    strName = g_strCurName
+
+    g_dblLastL = dblX: g_dblLastT = dblY
+    g_dblLastW = dblW: g_dblLastH = dblH
 
     ConvertRectToSymbol = _
         "{""Name"":""" & strName & """,""SymbolType"":""rectangle""," & _
@@ -1181,10 +1461,15 @@ Private Function ConvertOvalToSymbol(ByVal d As Object) As String
 End Function
 
 
+' ---------------------------------------------------------------
+'  ConvertTextToSymbol : PDIX "statictext".  Fill = text colour,
+'  Stroke = (transparent) outline, StaticText holds the label.
+' ---------------------------------------------------------------
 Private Function ConvertTextToSymbol(ByVal d As Object) As String
 
     Dim dblX As Double, dblY As Double
     Dim dblW As Double, dblH As Double
+    Dim dblFont As Double
     Dim strFill As String, strStr As String
     Dim strText As String, strName As String
 
@@ -1196,26 +1481,41 @@ Private Function ConvertTextToSymbol(ByVal d As Object) As String
     If dblH <= 0 Then dblH = 16
 
     strText = EscapeJson(SafeStr(d("text")))
-    strFill = NormalizeColorToRgba(SafeStr(d("fillcolor")))
-    If strFill = "" Then strFill = TRANSPARENT_FILL
-    strStr = NormalizeColorToRgba(SafeStr(d("linecolor")))
-    If strStr = "" Then strStr = DEFAULT_LINE_COLOR
+    If Trim(strText) = "" Then Exit Function   ' nothing to draw
 
-    strName = "Symbol" & (g_lngSymIdx + 1)
+    ' Fill carries the glyph colour (statictext renders text in Fill):
+    ' prefer CSS "color", then HDX linecolor, else black.
+    strFill = NormalizeColorToRgba(SafeStr(d("fontcolor")))
+    If strFill = "" Then strFill = NormalizeColorToRgba(SafeStr(d("linecolor")))
+    If strFill = "" Then strFill = DEFAULT_LINE_COLOR
+    strStr = NormalizeColorToRgba(SafeStr(d("fillcolor")))
+    If strStr = "" Then strStr = TRANSPARENT_FILL
+
+    dblFont = SafeDbl(d("fontsize"))
+    If dblFont <= 0 Then dblFont = 8
+
+    strName = g_strCurName
+
+    g_dblLastL = dblX: g_dblLastT = dblY
+    g_dblLastW = dblW: g_dblLastH = dblH
 
     ConvertTextToSymbol = _
-        "{""Name"":""" & strName & """,""SymbolType"":""text""," & _
+        "{""Name"":""" & strName & """,""SymbolType"":""statictext""," & _
         """Configuration"":{" & _
         """Left"":" & FmtDbl(dblX) & _
         ",""Top"":" & FmtDbl(dblY) & _
         ",""Width"":" & FmtDbl(dblW) & _
         ",""Height"":" & FmtDbl(dblH) & _
+        ",""SetTextFromLink"":false" & _
+        ",""StaticText"":""" & strText & """" & _
+        ",""LinkURL"":""""" & _
         ",""Fill"":""" & strFill & """" & _
         ",""Stroke"":""" & strStr & """" & _
-        ",""StrokeWidth"":1.0" & _
-        ",""StrokeStyle"":""""" & _
-        ",""Rotation"":0.0" & _
-        ",""Text"":""" & strText & """}}"
+        ",""Rotation"":" & FmtDbl(SafeDbl(d("rotation"))) & _
+        ",""FontSize"":" & FmtDbl(dblFont) & _
+        ",""UseIntegerFontSize"":false" & _
+        ",""NewTab"":null" & _
+        ",""Align"":true}}"
 End Function
 
 
@@ -1323,7 +1623,10 @@ Private Function ConvertPolygonFromPoints(ByVal d As Object, _
     strStr = NormalizeColorToRgba(SafeStr(d("linecolor")))
     If strStr = "" Then strStr = DEFAULT_LINE_COLOR
 
-    strName = "Symbol" & (g_lngSymIdx + 1)
+    strName = g_strCurName
+
+    g_dblLastL = dblBLeft: g_dblLastT = dblBTop
+    g_dblLastW = dblBW:    g_dblLastH = dblBH
 
     ConvertPolygonFromPoints = _
         "{""Name"":""" & strName & """,""SymbolType"":""" & strSymType & """," & _
@@ -1335,7 +1638,8 @@ Private Function ConvertPolygonFromPoints(ByVal d As Object, _
         ",""Fill"":""" & strFill & """" & _
         ",""Stroke"":""" & strStr & """" & _
         ",""StrokeWidth"":" & FmtDbl(dblSW) & _
-        ",""Rotation"":0.0" & _
+        ",""StrokeStyle"":""""" & _
+        ",""Rotation"":" & FmtDbl(SafeDbl(d("rotation"))) & _
         ",""Points"":""" & strPtsOut & """" & _
         ",""Arrows"":{""Type"":0,""Start"":false,""End"":false}}}"
 End Function
@@ -1494,16 +1798,20 @@ Private Function BuildPdix(ByVal dictBg As Object, _
               """ReadOnly"":false," & _
               """Revision"":0,"
 
-    ' --- Part C : display props + tail ---
+    ' --- Part C : display props, then CLOSE the Display object ---
+    '     Note: the root-level "Symbols":null/COG/... live OUTSIDE Display.
+    '     (Earlier versions emitted them inside Display, producing a
+    '     duplicate "Symbols" key that shadowed Display.Symbols.)
     strJson = strJson & _
               """DisplayProperties"":{" & _
               """BackgroundColor"":""" & strBgRgba & """," & _
-              """Calculations"":[]}," & _
+              """Calculations"":[]}" & _
+              "}," & _
               """Symbols"":null," & _
               """COG"":null," & _
               """StorageTypeId"":0," & _
               """ParentId"":" & PIV_PARENT_ID & "," & _
-              """Attachments"":[]}}"
+              """Attachments"":[]}"
 
     BuildPdix = strJson
 End Function
@@ -2068,6 +2376,71 @@ Private Function ParseStyleColor(ByVal strStyle As String, _
 
     strV = Trim(Mid(strStyle, lngS, lngE - lngS))
     ParseStyleColor = strV
+End Function
+
+
+' ---------------------------------------------------------------
+'  ParseStyleColorBoundary : like ParseStyleColor but only matches
+'  the property at a token boundary (start of string, or after ";"
+'  or whitespace), so reading "color" does NOT match inside
+'  "background-color".  Returns "" if not found.
+' ---------------------------------------------------------------
+Private Function ParseStyleColorBoundary(ByVal strStyle As String, _
+                                          ByVal strProp As String) As String
+
+    Dim strSearch As String, lngPos As Long, lngS As Long, lngE As Long
+    Dim strBefore As String, strV As String
+
+    strSearch = strProp & ":"
+    lngPos = 1
+    Do
+        lngPos = InStr(lngPos, strStyle, strSearch, vbTextCompare)
+        If lngPos = 0 Then Exit Function
+
+        ' Check the character before the match is a boundary.
+        If lngPos = 1 Then
+            strBefore = ";"
+        Else
+            strBefore = Mid(strStyle, lngPos - 1, 1)
+        End If
+
+        If strBefore = ";" Or strBefore = " " Or strBefore = vbTab Then
+            lngS = lngPos + Len(strSearch)
+            lngE = InStr(lngS, strStyle, ";")
+            If lngE = 0 Then lngE = Len(strStyle) + 1
+            strV = Trim(Mid(strStyle, lngS, lngE - lngS))
+            If LCase(strV) <> "something" And LCase(strV) <> "inherit" Then
+                ParseStyleColorBoundary = strV
+            End If
+            Exit Function
+        End If
+
+        lngPos = lngPos + Len(strSearch)
+    Loop
+End Function
+
+
+' ---------------------------------------------------------------
+'  ParseStyleFontSize : read CSS "font-size".  pt used as-is; px is
+'  scaled by 0.75 (legacy convention).  Returns 0 if absent.
+' ---------------------------------------------------------------
+Private Function ParseStyleFontSize(ByVal strStyle As String) As Double
+
+    Dim strRaw As String, dblVal As Double
+
+    strRaw = ParseStyleColorBoundary(strStyle, "font-size")
+    If strRaw = "" Then Exit Function
+
+    strRaw = LCase(Trim(strRaw))
+    If Right(strRaw, 2) = "pt" Then
+        dblVal = SafeDbl(Left(strRaw, Len(strRaw) - 2))
+    ElseIf Right(strRaw, 2) = "px" Then
+        dblVal = SafeDbl(Left(strRaw, Len(strRaw) - 2)) * 0.75
+    Else
+        dblVal = SafeDbl(strRaw)
+    End If
+
+    ParseStyleFontSize = dblVal
 End Function
 
 
