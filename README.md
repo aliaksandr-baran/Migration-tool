@@ -67,13 +67,30 @@ samples/
 config/Experion.xlsx            Configuration workbook
 output/                         Last tool run results
 docs/
-  Doc_V4_EN.md                  V4 technical reference
-  Doc_V5_EN.md                  V5 technical reference (this version)
+  Doc_V5_EN.md / .tex           V5 technical reference — English (Markdown + LaTeX)
+  Doc_V5_SK.md / .tex           V5 technical reference — Slovak  (Markdown + LaTeX)
+  Doc_V5_RU.md / .tex           V5 technical reference — Russian (Markdown + LaTeX)
+  Doc_V4_EN.md                  V4 baseline reference (preserved)
   Project_Analysis.md           Project overview
 archive/                        Legacy code and old versions
 ANALYSIS.md                     Gap analysis and V5 status
 README.md                       This file
 ```
+
+## Documentation
+
+The V5 technical reference is available in **three languages**, each as Markdown
+(for reading on GitHub) and LaTeX (for a printable PDF via `pdflatex`):
+
+| Language | Markdown            | LaTeX                | Notes                          |
+|----------|---------------------|----------------------|--------------------------------|
+| English  | `docs/Doc_V5_EN.md` | `docs/Doc_V5_EN.tex` | Canonical / most detailed      |
+| Slovak   | `docs/Doc_V5_SK.md` | `docs/Doc_V5_SK.tex` | `babel` slovak                 |
+| Russian  | `docs/Doc_V5_RU.md` | `docs/Doc_V5_RU.tex` | `babel` russian, T2A Cyrillic  |
+
+Build a PDF: `pdflatex docs/Doc_V5_EN.tex` (run twice for the table of contents).
+The `.tex` files need a standard TeX distribution (TeX Live / MiKTeX) with the
+`babel`, `listings`, `longtable`, `underscore` and `hyperref` packages.
 
 ---
 

@@ -1,0 +1,352 @@
+% ============================================================================
+%  Instrument migracii HTM -> PDIX - Tehnicheskaja dokumentacija V5 (russkij)
+%  Kompiljacija: pdflatex Doc_V5_RU.tex   (zapustite dvazhdy radi oglavlenija)
+%  Trebuet kirillicheskie shrifty (T2A) - vhodjat v standartnyj TeX Live / MiKTeX.
+% ============================================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[russian]{babel}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{underscore}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{codebg}{RGB}{245,245,245}
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  breaklines=true, frame=single, framesep=4pt,
+  columns=fullflexible, keepspaces=true, showstringspaces=false
+}
+\newcommand{\code}[1]{\texttt{#1}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+
+\title{\textbf{Инструмент миграции HTM $\rightarrow$ PDIX}\\[4pt]
+       \large Версия 5 --- Техническая документация}
+\author{Honeywell Experion DCS $\rightarrow$ OSIsoft PI Vision}
+\date{Версия 5.0 \quad|\quad 2026-05-30 \quad|\quad ветка \code{feature/v5-full-migration}}
+
+\begin{document}
+\maketitle
+\begin{center}\small
+Русский. Английский: \code{Doc\_V5\_EN.tex} \quad Словацкий: \code{Doc\_V5\_SK.tex}
+\end{center}
+\tableofcontents
+\newpage
+
+% ----------------------------------------------------------------------------
+\section{Обзор проекта}
+\textbf{Инструмент миграции HTM $\rightarrow$ PDIX} --- это макрос VBA, работающий
+внутри \code{Experion.xlsm}, который автоматизирует конвертацию операторских экранов
+\textbf{Honeywell Experion DCS} в формат дисплеев \textbf{PI Vision}.
+
+\begin{longtable}{p{3.6cm}p{10.5cm}}
+\hline
+\textbf{Атрибут} & \textbf{Значение}\\\hline
+Входной формат  & Honeywell HTM (кодировка CP1250)\\
+Выходной формат & PI Vision \code{.pdix} (UTF-8 JSON)\\
+Аудит-вывод     & \code{\_Report.xlsx} с 4 листами отслеживания\\
+Платформа       & Microsoft Excel + VBA (Windows)\\
+Версия          & 5.0 --- рекурсивная миграция «только листья» + group-and-rotate\\\hline
+\end{longtable}
+
+\textbf{Что изменилось по сравнению с V4.} V4.3 рисовала каждый элемент (контейнеры и
+листья) с плоской моделью накопления. V5.0 вносит три фундаментальных улучшения:
+\begin{enumerate}
+\item \textbf{Рисование только листьев} --- контейнеры никогда не рисуются; только
+листовые узлы (без DIV-потомков) создают символы PDIX, устраняя дублирующиеся контуры.
+\item \textbf{Group-and-rotate} --- вращение оборачивает символы поддерева в PDIX-символ
+\code{group} с углом вращения (точная модель legacy ProcessBook SDK).
+\item \textbf{Полное покрытие статических типов} --- polygon, roundrect, wedge и
+statictext (правильное имя типа и поля) поддерживаются.
+\end{enumerate}
+
+% ----------------------------------------------------------------------------
+\section{Системные требования}
+\begin{longtable}{p{3.6cm}p{10.5cm}}
+\hline
+\textbf{Требование} & \textbf{Детали}\\\hline
+Microsoft Excel & 2016 или новее (32/64-бит), макросы включены\\
+ОС              & Windows (требуется MSHTML COM)\\
+COM-объекты     & \code{ADODB.Stream}, \code{Scripting.Dictionary}, \code{htmlfile} (MSHTML)\\
+Книга-хост      & \code{Experion.xlsm} с листами: Inputs, Screens, Styles, HDX\\\hline
+\end{longtable}
+
+% ----------------------------------------------------------------------------
+\section{Архитектура и варианты сборки}
+Логика V5 существует один раз и поставляется в двух взаимозаменяемых упаковках одних и
+тех же 91 процедур. Обе генерируются из одних исходников \code{src/} и ведут себя
+идентично --- выберите одну для импорта.
+
+\begin{longtable}{p{2.4cm}p{6.6cm}p{1.2cm}p{3.6cm}}
+\hline
+\textbf{Слой} & \textbf{Расположение} & \textbf{Файлы} & \textbf{Назначение}\\\hline
+Исходники & \code{src/MigrationTool\_V5\_FULL.bas} + \code{modConfig.bas} + \code{modInit\_V4.bas} & 3 & Канонический движок + компаньоны\\
+Combined  & \code{src/combined/MigrationToolV5\_AllInOne.bas} & 1 & Слияние в 1 модуль (один импорт)\\
+Modular   & \code{src/modular/*.bas} & 11 & Один модуль на задачу\\\hline
+\end{longtable}
+
+\textbf{Внимание.} Импортируйте \emph{только одну} сборку --- combined и modular
+определяют одинаковые имена процедур; загрузка обеих вызовет коллизию имён.
+
+\textbf{Модульная сборка (11 модулей):}
+\begin{lstlisting}
+modV5Globals     - obshchee Public-sostojanie + konstanty (vse g_* i Const)
+modV5Main        - RunMigration + konvejer iz 13 shagov
+modV5FileIO      - chtenie HTM (CP1250) + zapis PDIX (UTF-8)
+modV5Dom         - PreParseBehaviors, MSHTML load, scale ratio
+modV5Traversal   - TraverseNode, MergeProperties, EmitGroup
+modV5Convert     - vse konvertery list'ev ConvertXxxToSymbol
+modV5Pdix        - postroitel' obolochki BuildPdix
+modV5Report      - listy TreeView / Mapping / Errors / Summary
+modV5Helpers     - privedenie tipov, JSON escape, cveta / HDX / CSS
+modConfig        - zagruzka konfiguracii
+modInit_V4       - vyhodnaja papka + sozdanie knigi Report
+\end{lstlisting}
+
+В модульной сборке состояние модуля повышено с \code{Private} до \code{Public} в
+\code{modV5Globals}, а каждая процедура движка стала \code{Public}, чтобы вызовы
+работали между модулями. Сборка combined оставляет состояние \code{Private}.
+
+\textbf{Поток данных:}
+\begin{lstlisting}
+HTM fajl (CP1250)
+  -> ReadHtmFile()         (ADODB.Stream, charset "Windows-1250")
+  -> PreParseBehaviors()   id->tip iz BEHAVIOR: tokenov (do udalenija MSHTML)
+  -> LoadHtmlDom()         CreateObject("htmlfile")
+  -> ParseScreenDom() + CalculateScaleRatio()
+  -> TraverseFromPage() -> TraverseNode()  [Function As Collection]
+        KONTEJNER: rekursija v potomkov s rotation=0; esli rotirovan -> EmitGroup()
+        LIST     : ConvertLeaf() -> ConvertXxxToSymbol()
+  -> WritePdixFile()  (BuildPdix + WriteUtf8)
+  -> Flush*Sheet() x4 (TreeView / Mapping / Errors / Summary)
+\end{lstlisting}
+
+% ----------------------------------------------------------------------------
+\section{Конвейер обработки}
+\code{RunMigration()} выполняет 13 шагов:
+\begin{longtable}{p{1.0cm}p{4.6cm}p{8.3cm}}
+\hline
+\textbf{Шаг} & \textbf{Процедура} & \textbf{Описание}\\\hline
+0  & \code{InitGlobal} & Сохранение настроек Excel; запуск таймера\\
+0b & \code{LoadConfig} & Чтение листов Inputs / Screens / Styles / HDX\\
+1  & \code{PromptForHtmFile} & Диалог открытия файла (\code{*.htm})\\
+2  & \code{InitScreen} & Создание папки \code{Output\_Migration\_ГГГГ-ММ-ДД}\\
+3  & \code{ReadHtmFile} & Чтение HTM как CP1250 (запасной: FSO)\\
+4  & \code{PreParseBehaviors} & Сканирование \code{BEHAVIOR:} $\rightarrow$ \code{g\_dictBehaviors}\\
+5  & \code{LoadHtmlDom} & Построение MSHTML DOM\\
+6  & \code{ParseScreenDom}+\code{CalculateScaleRatio} & Размеры холста + масштаб\\
+7  & Выделение буферов & \code{ReDim g\_arrSymbols(8191)}\\
+8  & \code{TraverseFromPage} & Рекурсивный обход DOM + конвертация\\
+9  & \code{WritePdixFile} & Сборка PDIX JSON; запись UTF-8\\
+10 & \code{Flush*Sheet} x4 & Массовая запись буферов в Report\\
+11 & Освобождение DOM & \code{Set objDoc = Nothing}\\
+12 & \code{FinalizeReport} & \code{SaveAs} Report.xlsx; закрытие\\
+13 & \code{CleanupGlobal} & Восстановление настроек; итоговый \code{MsgBox}\\\hline
+\end{longtable}
+
+% ----------------------------------------------------------------------------
+\section{Определение типа элемента}
+\code{DetectElementType()} использует 4-ступенчатый конвейер:
+\begin{longtable}{p{1.0cm}p{4.4cm}p{4.4cm}p{4.0cm}}
+\hline
+\textbf{Ступень} & \textbf{Метод} & \textbf{Условие} & \textbf{Пример}\\\hline
+1 & поиск \code{g\_dictBehaviors} & id в словаре PreParse & \code{rect}\\
+2 & inline \code{BEHAVIOR:} скан & уцелел в атрибуте style & редко\\
+3 & эвристика префикса id & id начинается с префикса & \code{polyline\_02}\\
+4 & подсчёт точек-токенов & \code{hdxproperties points:} & 4=line, $\geq$6=polyline\\\hline
+\end{longtable}
+
+\begin{longtable}{p{3.4cm}p{3.2cm}p{6.0cm}}
+\hline
+\textbf{Константа} & \textbf{Значение} & \textbf{PDIX SymbolType}\\\hline
+\code{TYPE\_LINE} & \code{"line"} & \code{"line"}\\
+\code{TYPE\_POLYLINE} & \code{"polyline"} & \code{"polyline"}\\
+\code{TYPE\_RECT} & \code{"rect"} & \code{"rectangle"}\\
+\code{TYPE\_OVAL} & \code{"oval"} & \code{"ellipse"}\\
+\code{TYPE\_TEXT} & \code{"text"} & \code{"statictext"}\\
+\code{TYPE\_VALUE} & \code{"value"} & \code{"statictext"} (заглушка)\\
+\code{TYPE\_POLYGON} & \code{"polygon"} & \code{"polygon"}\\
+\code{TYPE\_ROUNDRECT} & \code{"roundrect"} & \code{"rectangle"}\\
+\code{TYPE\_WEDGE} & \code{"wedge"} & \code{"polygon"} (аппроксимация)\\\hline
+\end{longtable}
+
+% ----------------------------------------------------------------------------
+\section{Наследование свойств}
+\code{MergeProperties(dictParent, dictOwn)} копирует родителя и накладывает свои значения:
+\begin{longtable}{p{4.0cm}p{3.6cm}p{6.0cm}}
+\hline
+\textbf{Свойство} & \textbf{Правило} & \textbf{Детали}\\\hline
+\code{abs\_left}, \code{abs\_top} & Накопление & \code{parent.abs\_left + own.left}\\
+\code{abs\_width}, \code{abs\_height} & Замена & свой размер заменяет родителя\\
+\code{rotation} & Своё (без наследования) & каждый узел владеет своим углом\\
+\code{linecolor}, \code{fillcolor} & Каскад & переопределяет если не пусто\\
+\code{fontsize}, \code{fontcolor} & Каскад & переопределяет если не ноль/не пусто\\
+\code{left},\code{top},\code{width},\code{height} & Своё & переопределяет если ненулевое\\\hline
+\end{longtable}
+
+\textbf{Разрешение процентных координат:}
+\begin{lstlisting}
+abs_left   = parent.abs_left + (own.left_pct/100) * parent.abs_width
+abs_top    = parent.abs_top  + (own.top_pct /100) * parent.abs_height
+abs_width  = (own.width_pct /100) * parent.abs_width
+abs_height = (own.height_pct/100) * parent.abs_height
+\end{lstlisting}
+
+% ----------------------------------------------------------------------------
+\section{Система координат}
+Пространство DCS (HTM): начало = левый верхний угол \code{id="Background"}, единицы =
+пиксели (холст FCC3112 = 1704 x 976 px). PIV (PDIX): начало \code{(PIV\_LEFT=11.34,
+PIV\_TOP=61.23)}, холст \code{1667.68 x 708.66}.
+\begin{lstlisting}
+scaleRatio = Min(PIV_MAX_WIDTH/canvasW_px, PIV_MAX_HEIGHT/canvasH_px)
+PIV_X = PIV_LEFT + abs_left_px * scaleRatio
+PIV_Y = PIV_TOP  + abs_top_px  * scaleRatio
+PIV_W = abs_width_px  * scaleRatio
+PIV_H = abs_height_px * scaleRatio
+\end{lstlisting}
+\code{FmtDbl(d)} форматирует дробные числа с точкой (предотвращает запятую в JSON).
+
+% ----------------------------------------------------------------------------
+\section{Модель вращения}
+PI Vision вращает по часовой стрелке; legacy ProcessBook --- против, поэтому
+\code{PIV\_rotation = 360 - DCS\_rotation}. HDX \code{rotation:-1} --- признак
+«не задано» $\rightarrow$ трактуется как 0.
+\begin{lstlisting}
+TraverseNode(container, dictParent):
+  dictChildIn = clone(dictMerged); dictChildIn("rotation") = 0
+  for each DIV child:
+      colSub = TraverseNode(child, dictChildIn); add names to colNames
+  dblRot = NormalizeRotation(dictMerged("rotation"))
+  if dblRot <> 0 and colNames.Count >= 1:
+      groupName = EmitGroup(colNames, dblRot, ...)
+      return Collection([groupName])
+  else:
+      return colNames
+\end{lstlisting}
+Собственное ненулевое вращение листа применяется прямо к полю \code{Rotation} символа;
+группа не создаётся.
+
+% ----------------------------------------------------------------------------
+\section{Конвертация элементов}
+Все конвертеры разделяют контракт: вход \code{dictMerged}; пишут JSON-фрагмент в
+\code{g\_arrSymbols}; устанавливают \code{g\_dblLastL/T/W/H}; вызывают
+\code{RegisterSymbol}; имя читают из \code{g\_strCurName}.
+\begin{itemize}
+\item \textbf{Line/Polyline} --- 4 токена $\rightarrow$ \code{line}, 6+ $\rightarrow$ \code{polyline}.
+\item \textbf{Rectangle} --- \code{abs\_*} $\rightarrow$ PIV; нулевой размер пропускается.
+\item \textbf{Oval/Ellipse} --- делегирует rect; заменяет \code{rectangle} на \code{ellipse}.
+\item \textbf{Polygon} --- точки в нормализованном пространстве 0--100 $\rightarrow$ px $\rightarrow$
+PIV; замкнутая фигура с \code{Fill}.
+\item \textbf{Roundrect} --- делегирует rect (в PDIX нет скруглённого прямоугольника).
+\item \textbf{Wedge} --- аппроксимируется как polygon после удаления вырожденного сегмента \code{m}.
+\item \textbf{Static text} --- тип \code{statictext}, ключ \code{StaticText}, поля
+\code{FontSize}, \code{Align}, \code{SetTextFromLink}, \code{LinkURL}, \code{NewTab};
+\code{Fill}=цвет глифа, \code{Stroke}=фон.
+\end{itemize}
+
+\textbf{Нормализация цвета} (\code{NormalizeColorToRgba}): \code{rgb(...)}$\rightarrow$
+\code{rgba(...,1)}; \code{\#RRGGBB}$\rightarrow$\code{rgba(R,G,B,1)}; таблица именованных
+цветов; \code{transparent}/пусто $\rightarrow$ по умолчанию. \code{ParseStyleColorBoundary()}
+совпадает с \code{color:} только после \code{;}, пробела или таба.
+
+% ----------------------------------------------------------------------------
+\section{Реестр символов и эмиссия групп}
+Символы именуются \code{Symbol0}, \code{Symbol1}, \ldots (\code{Symbol0} = фон).
+\code{NextSymbolName()} инкрементирует \code{g\_lngNameCtr}; \code{RegisterSymbol()}
+хранит PIV bbox в \code{g\_dictSymL/T/W/H}. \code{EmitGroup} создаёт:
+\begin{lstlisting}
+{
+  "Name": "SymbolN",
+  "SymbolType": "group",
+  "Configuration": {
+    "Left": L, "Top": T, "Width": W, "Height": H,
+    "HideThumbnail": true, "Fill": "rgba(0,0,0,0)",
+    "Rotation": R, "Children": ["Symbol3","Symbol4"]
+  }
+}
+\end{lstlisting}
+
+% ----------------------------------------------------------------------------
+\section{Выходной формат}
+\begin{lstlisting}
+{
+  "DatabaseID":"", "Identities":[], "Labels":[],
+  "Display": {
+    "Symbols":[ <Symbol0>, <Symbol1>, ... ],
+    "Name":"<opisanie ekrana>",
+    "DisplayProperties": { "BackgroundColor":"rgba(...,1)" },
+    "ProductVersion":"4.1.0.1"
+  },
+  "Symbols": null, "COG": null, "StorageTypeId": 0,
+  "ParentId": 4411, "Attachments": []
+}
+\end{lstlisting}
+Корневое \code{"Symbols":null} --- поле метаданных PI Vision, эмитируемое \emph{после}
+закрытия объекта \code{Display}; реальный список --- \code{Display.Symbols}.
+
+% ----------------------------------------------------------------------------
+\section{Листы отчёта}
+\textbf{Лист Mapping (9 столбцов):} \code{HTM\_ID, Type, Role, Status, PDIX\_Symbol,
+DCS\_Tag, Source\_L, Source\_T, Notes}. \textbf{TreeView (17 столбцов):} полная иерархия
+DOM со слитыми значениями. Коды статуса:
+\begin{longtable}{p{3.2cm}p{10.8cm}}
+\hline
+\textbf{Код} & \textbf{Значение}\\\hline
+\code{MIGRATED}    & символ записан в PDIX\\
+\code{CONTAINER}   & внутренний узел; передаёт свойства потомкам; не рисуется\\
+\code{UNSUPPORTED} & тип не обработан ни одним конвертером\\
+\code{SKIPPED}     & конвертер вернул пусто (нулевой размер, пустой текст)\\
+\code{ERROR}       & runtime-ошибка VBA при конвертации\\\hline
+\end{longtable}
+
+% ----------------------------------------------------------------------------
+\section{Конфигурация}
+Параметры из листа \textbf{Inputs} через \code{modConfig.LoadConfig()}:
+\begin{longtable}{p{3.8cm}p{4.2cm}p{2.2cm}p{3.4cm}}
+\hline
+\textbf{Ключ} & \textbf{Переменная} & \textbf{По умолч.} & \textbf{Описание}\\\hline
+\code{font size conv} & \code{g\_dblFontSizeConv} & \code{0.386} & масштаб pt$\rightarrow$PIV шрифт\\
+\code{value space ratio} & \code{g\_dblValueSpaceRatio} & \code{1.8888} & множитель ширины value\\
+\code{pi prefix} & \code{g\_strPIPrefix} & \code{\textbackslash\textbackslash spi\_vds\textbackslash} & UNC-префикс PI-сервера\\
+\code{unit prefix} & \code{g\_strUnitPrefixSK} & \code{SFCC} & префикс установки (SK)\\
+\code{line color def} & \code{g\_strDefaultLineColor} & \code{\#000000} & запасной цвет контура\\\hline
+\end{longtable}
+
+% ----------------------------------------------------------------------------
+\section{Справочник констант}
+\begin{longtable}{p{3.6cm}p{2.8cm}p{6.8cm}}
+\hline
+\textbf{Константа} & \textbf{Значение} & \textbf{Описание}\\\hline
+\code{PIV\_LEFT} & \code{11.34} & левое поле холста (PIV)\\
+\code{PIV\_TOP} & \code{61.23} & верхнее поле холста (PIV)\\
+\code{PIV\_MAX\_WIDTH} & \code{1667.68} & ширина дисплея PI Vision\\
+\code{PIV\_MAX\_HEIGHT} & \code{708.66} & высота дисплея PI Vision\\
+\code{PIV\_PARENT\_ID} & \code{4411} & ID родительской папки\\
+\code{DEFAULT\_BG\_COLOR} & \code{\#c0c0c0} & фон не найден в HTM\\
+\code{DEFAULT\_LINE\_COLOR} & \code{rgba(0,0,0,1)} & контур не задан\\
+\code{TRANSPARENT\_FILL} & \code{rgba(255,255,255,0)} & заливка не задана\\\hline
+\end{longtable}
+
+% ----------------------------------------------------------------------------
+\section{Известные ограничения}
+\begin{longtable}{p{3.8cm}p{10.0cm}}
+\hline
+\textbf{Проблема} & \textbf{Детали}\\\hline
+Живые данные (value) & элементы \code{value} эмитируют заглушку statictext; DataSources не заполняются\\
+Vertical gauge & не реализовано; логируется UNSUPPORTED\\
+Multistate & привязки цвета \code{ondatachange} не конвертируются в PDIX Multistates\\
+Аппроксимация wedge & сложная дуга аппроксимируется как polygon\\
+Точность шрифта & \code{g\_dblFontSizeConv = 0.386} может отклоняться от эталона\\
+Режим одного файла & один HTM за запуск; без пакетного цикла\\\hline
+\end{longtable}
+
+\vfill
+\begin{center}\small\emph{Конец документации --- Инструмент миграции HTM $\rightarrow$ PDIX v5.0}\end{center}
+\end{document}
