@@ -44,37 +44,43 @@ Two files are produced:
 ## Repository Structure
 
 ```
-src/                            Active VBA source code
-  MigrationTool_V5_FULL.bas     V5 engine (recursive, group-and-rotate)
-  MigrationTool_V4_FULL.bas     V4 baseline (preserved, do not modify)
-  modConfig.bas                 Configuration loader (Inputs/Screens/Styles/HDX sheets)
-  modInit_V4.bas                Output folder + Report.xlsx creation
-  combined/                     Build A: single-module fusion (1 file)
-    MigrationToolV5_AllInOne.bas
-  modular/                      Build B: one module per concern (11 files)
-    modV5Globals.bas, modV5Main.bas, modV5Convert.bas, ...
+src/                              Active VBA source code
+  MigrationTool_V5_FULL.bas       V5 engine (recursive, group-and-rotate)
+  MigrationTool_V4_FULL.bas       V4 baseline (preserved, do not modify)
+  modConfig.bas                   Config loader (Inputs/Screens/Styles/HDX)
+  modInit_V4.bas                  Output folder + Report.xlsx creation
+  combined/                       Build A: single-module fusion (1 file)
+  modular/                        Build B: one module per concern (11 files)
 
-samples/
-  FCC3112/
-    FCC3112.htm                 Source DCS screen (CP1250 encoded)
-    FCC3112_reference.pdix      Verified reference output (568 symbols)
-    FCC3112_files/              bindings.xml, DS_datasource1.dsd, .cnf.xml
-  FCC3201/
-    FCC3201.htm
-    FCC3201_reference.pdix
-    FCC3201_files/
+config/
+  Experion.xlsx                   Configuration workbook
 
-config/Experion.xlsx            Configuration workbook
-output/                         Last tool run results
+samples/                          Test inputs + verified reference outputs
+  FCC3112/  (FCC3112.htm, FCC3112_files/, FCC3112_reference.pdix, FCC3112.png)
+  FCC3201/  (FCC3201.htm, FCC3201_files/, FCC3201_reference.pdix, FCC3201.png)
+  display_46077_reference.pdix    Used to reverse-engineer PIV canvas constants
+
+output/                           Latest tool-run results
+
 docs/
-  Doc_V5_EN.md / .tex           V5 technical reference — English (Markdown + LaTeX)
-  Doc_V5_SK.md / .tex           V5 technical reference — Slovak  (Markdown + LaTeX)
-  Doc_V5_RU.md / .tex           V5 technical reference — Russian (Markdown + LaTeX)
-  Doc_V4_EN.md                  V4 baseline reference (preserved)
-  Project_Analysis.md           Project overview
-archive/                        Legacy code and old versions
-ANALYSIS.md                     Gap analysis and V5 status
-README.md                       This file
+  Doc_V5_EN|SK|RU.md / .tex       V5 technical reference (3 languages, MD + LaTeX)
+  Doc_V4_EN.md                    V4 baseline reference (preserved)
+  Project_Analysis.md             Project overview (Belarusian)
+  Project_Analysis_EN.md          Project overview (English)
+  Semester_Project_Guide.md       File index / guide
+  v4/                             V4 doc translations (EN/SK/RU .tex + .pdf, Layman)
+  presentation/                   Defense materials (slides, poster, blog, archive)
+
+archive/                          Reference-only history (not built)
+  v1/ v2/ v3/ v4/                 Earlier tool versions (incl. version4.xlsm)
+  legacy/                         Original ProcessBook-SDK VBA fragments
+  old_outputs/                    Earlier PDIX outputs
+  tests/                          Test fixtures (grey_rectangle, display_45873, screenshots)
+  workbooks/                      Archived Experion.xlsx copies
+
+.gitignore                        Ignores build artifacts, caches, OS junk
+ANALYSIS.md                       Gap analysis and V5 status
+README.md                         This file
 ```
 
 ## Documentation
