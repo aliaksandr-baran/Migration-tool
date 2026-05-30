@@ -8,16 +8,32 @@ Converts Honeywell Experion DCS operator screens (`.htm`) to OSIsoft PI Vision d
 
 ---
 
+## Two Build Variants
+
+The V5 tool ships in two interchangeable packagings of the **same 91 procedures**:
+
+| Build        | Location        | Files | Use when…                                    |
+|--------------|-----------------|-------|----------------------------------------------|
+| **Combined** | `src/combined/` | 1     | You want a single *File → Import* (deployment, "just run it") |
+| **Modular**  | `src/modular/`  | 11    | You want to read/document/edit one concern at a time |
+
+> ⚠️ Import **one** build only — never both in the same project (duplicate
+> procedure names collide). See each folder's `README.md` for the module map.
+
+The files directly under `src/` (`MigrationTool_V5_FULL.bas` + `modConfig.bas` +
+`modInit_V4.bas`) are the original V5 source the two builds are generated from.
+
 ## Quick Start (V5)
 
+**Combined build (simplest):**
 1. Open `config/Experion.xlsx` in Excel (enable macros)
-2. Import the 3 VBA modules from `src/` into the VBA editor (Alt+F11 → File → Import):
-   - `MigrationTool_V5_FULL.bas`
-   - `modConfig.bas`
-   - `modInit_V4.bas`
+2. VBA editor (Alt+F11) → File → Import → `src/combined/MigrationToolV5_AllInOne.bas`
 3. Run the `RunMigration` macro
 4. Select an HTM file from `samples/` when prompted
 5. Output lands in a dated `Output_Migration_YYYY-MM-DD\` folder next to the HTM
+
+**Modular build:** import all 11 modules from `src/modular/` instead (see
+`src/modular/README.md`), then run `RunMigration`.
 
 Two files are produced:
 - `<basename>.pdix` — PI Vision import file (UTF-8 JSON)
@@ -29,10 +45,14 @@ Two files are produced:
 
 ```
 src/                            Active VBA source code
-  MigrationTool_V5_FULL.bas     V5 main module (recursive, group-and-rotate)
+  MigrationTool_V5_FULL.bas     V5 engine (recursive, group-and-rotate)
   MigrationTool_V4_FULL.bas     V4 baseline (preserved, do not modify)
   modConfig.bas                 Configuration loader (Inputs/Screens/Styles/HDX sheets)
   modInit_V4.bas                Output folder + Report.xlsx creation
+  combined/                     Build A: single-module fusion (1 file)
+    MigrationToolV5_AllInOne.bas
+  modular/                      Build B: one module per concern (11 files)
+    modV5Globals.bas, modV5Main.bas, modV5Convert.bas, ...
 
 samples/
   FCC3112/
