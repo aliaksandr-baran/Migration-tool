@@ -3,13 +3,18 @@ title: Семестральны праект — Аналіз
 tags: [projekt, vba, analysis, #status/active]
 type: analysis
 created: 2026-05-14
-updated: 2026-05-14
+updated: 2026-05-30
 ---
 
 # 📋 Семестральны праект — Глыбокі аналіз
 
-> [!success] Стан: V4.3 — Smoke-тэст ПРАЙШОЎ (2026-05-07)
-> Выхад PDIX ідэнтычны рэферэнснаму файлу байт у байт.
+> [!success] Стан: V5.0 — актыўная распрацоўка (галіна `feature/v5-full-migration`)
+> Рэкурсіўная міграцыя «толькі лісты» + group-and-rotate; падтрымка
+> polygon / roundrect / wedge / statictext. Жывыя дадзеныя — адкладзена.
+
+> [!note] V4.3 — захаваны baseline (Smoke-тэст ПРАЙШОЎ 2026-05-07)
+> Выхад PDIX ідэнтычны рэферэнснаму файлу байт у байт (481 сімвал).
+> Захоўваецца нязменна ў `src/MigrationTool_V4_FULL.bas`.
 
 ---
 
@@ -22,15 +27,29 @@ updated: 2026-05-14
 
 ---
 
-## Архітэктура кода (V4.3)
+## Архітэктура кода (V5.0)
 
-### Модулі
+### Зыходныя модулі (`src/`)
 
 | Модуль | Файл | Задача |
 |--------|------|--------|
-| `MigrationTool_V4_FULL` | `MigrationTool_V4_FULL.txt` | Галоўная логіка — парсінг HTM, генерацыя PDIX |
+| `MigrationTool_V5_FULL` | `MigrationTool_V5_FULL.bas` | Рухавік — рэкурсія, канверсія, PDIX, справаздачы |
+| `MigrationTool_V4_FULL` | `MigrationTool_V4_FULL.bas` | Захаваны baseline (не змяняць) |
 | `modConfig` | `modConfig.bas` | Чытанне канфігурацыі з лістоў `Inputs/Screens/Styles/HDX` |
-| `modInit_V4` | `modInit_V4.txt` | Ініцыялізацыя — выходная папка, Report.xlsx |
+| `modInit_V4` | `modInit_V4.bas` | Ініцыялізацыя — выходная папка, Report.xlsx |
+
+### Два варыянты зборкі (адны і тыя ж 91 працэдура)
+
+| Зборка | Месца | Файлаў | Калі выкарыстоўваць |
+|--------|-------|:------:|---------------------|
+| **Combined** | `src/combined/MigrationToolV5_AllInOne.bas` | 1 | Адзін *File → Import*, разгортванне |
+| **Modular** | `src/modular/*.bas` | 11 | Дакументаванне / рэдагаванне па частках |
+
+> ⚠️ Імпартаваць **толькі адну** зборку — назвы працэдур супадаюць, інакш канфлікт.
+
+Модулі modular-зборкі: `modV5Globals` (агульны Public-стан + канстанты),
+`modV5Main`, `modV5FileIO`, `modV5Dom`, `modV5Traversal`, `modV5Convert`,
+`modV5Pdix`, `modV5Report`, `modV5Helpers` + `modConfig`, `modInit_V4`.
 
 ### Ключавыя механізмы
 
@@ -43,13 +62,20 @@ updated: 2026-05-14
 - 1+ DIV-нашчадкаў → **кантэйнер** → толькі наследуе ўласцівасці + рэкурсія
 
 **Спадчыннасць уласцівасцей:**
-- `LineColor`, `LineWidth`, `FillColor`, `FontSize` — каскад (бацька → дзіця)
-- `Rotation`, `offset_left`, `offset_top` — акумуляцыя
+- `LineColor`, `LineWidth`, `FillColor`, `FontSize`, `FontColor` — каскад (бацька → дзіця)
+- `abs_left`, `abs_top`, `offset_left`, `offset_top` — акумуляцыя; `%` рэзалвіцца праз бацькоўскі `abs_width/abs_height`
+- `Rotation` — **НЕ** наследуецца (V5): кожны вузел валодае ўласным вуглом
 
-**Тыпы элементаў:**
+**Ротацыя (group-and-rotate, V5):**
+- Кантэйнер з ротацыяй → абгортка нашчадкаў у PDIX-сімвал `group` з вуглом
+- Адзіночны ліст з ротацыяй → вугал прама на сімвале
+- DCS → PIV: `PIV_rot = 360 − DCS_rot`; HDX `-1` = «не зададзена» → 0
+
+**Тыпы элементаў (V5):**
 ```
-line | polyline | rect | oval | text | value | valve | indicator
+line | polyline | rect | oval | polygon | roundrect | wedge | text | value
 ```
+roundrect → `rectangle`; wedge → апраксімуецца як `polygon`.
 
 **Геаметрыя ліній:**
 - 4 кропкі → `line`, 6+ кропак → `polyline`
@@ -77,7 +103,12 @@ Output_Migration_YYYY-MM-DD\
 
 ---
 
-## Вынікі smoke-тэсту (V4.3 vs рэферэнс)
+## Вынікі smoke-тэсту — V4.3 baseline (vs рэферэнс)
+
+> Табліца ніжэй — гэта вынік V4.3 (захаваны baseline). V5 пашырае ахоп:
+> polygon / roundrect / wedge / statictext + ротацыя. Жывыя дадзеныя
+> (`value` / `verticalgauge` з `DataSources`) пакуль адкладзены — гл. `ANALYSIS.md`.
+
 
 | Тып сімвала | Рэферэнс | V4.3 выхад | Супадзенне |
 |-------------|---------|-----------|:----------:|
@@ -107,10 +138,10 @@ Output_Migration_YYYY-MM-DD\
 |--------|------|----------|
 | V1 | `Migracny_Nastroj.xlsm` | Першая спроба |
 | V2 | `HTM2JSON.xlsm` | HTM2JSON канвертацыя |
-| V4 | `version4.xlsm` | Бягучая — цалкам функцыянальная |
-| **V4.3** | (у `version4.xlsm`) | Smoke-тэст прайшоў, датаваная выходная папка |
+| V4.3 | `src/MigrationTool_V4_FULL.bas` | Захаваны baseline — smoke-тэст прайшоў (481 сімвал) |
+| **V5.0** | `src/MigrationTool_V5_FULL.bas` (+ `combined/`, `modular/`) | **Бягучая** — рэкурсія «толькі лісты», group-and-rotate, polygon/wedge/roundrect/statictext |
 
-*(V3 прапушчана або зліта — гл. `05_Legacy/`)*
+*(V3 прапушчана або зліта — гл. `archive/`)*
 
 ---
 
@@ -126,10 +157,11 @@ Output_Migration_YYYY-MM-DD\
 
 | Файл | Апісанне | Мова |
 |------|----------|------|
-| `Documentation_V4_EN.pdf` | Тэхнічная дакументацыя | EN |
-| `Documentation_V4_Layman.pdf` | Дакументацыя для неспецыялістаў | EN |
-| `SEMESTRAL_PROJECT_LS2026 Technical Documentation.pdf` | Заданне + тэхапісанне | SK |
-| `MigrationTool_V4_FULL_commented_RU.txt` | Код з каментарыямі | RU |
+| `docs/Doc_V5_EN.md` | **Тэхнічная дакументацыя V5** (бягучая) | EN |
+| `docs/Doc_V4_EN.md` | Тэхнічная дакументацыя V4.3 (baseline) | EN |
+| `src/combined/README.md` | Combined-зборка — апісанне | EN |
+| `src/modular/README.md` | Modular-зборка — карта модуляў | EN |
+| `ANALYSIS.md` | Статус, прабелы, прыярытэты | EN |
 
 ---
 

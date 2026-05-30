@@ -74,12 +74,54 @@ V5.0 implements three fundamental upgrades:
 
 ## 3. Architecture
 
+### Source vs. Build Variants
+
+The V5 logic exists once and is shipped in two interchangeable packagings of
+the **same 91 procedures**. Both are generated from the same source files under
+`src/` and behave identically — choose one to import.
+
+| Layer            | Location                              | Files | Purpose                          |
+|------------------|---------------------------------------|-------|----------------------------------|
+| **Source**       | `src/MigrationTool_V5_FULL.bas` + `modConfig.bas` + `modInit_V4.bas` | 3 | The canonical V5 engine + companions |
+| **Combined build** | `src/combined/MigrationToolV5_AllInOne.bas` | 1 | Single-module fusion — one *File → Import* |
+| **Modular build**  | `src/modular/*.bas`                | 11 | One module per concern — for documenting/editing |
+
+> ⚠️ Import **one** build only. The combined and modular builds define the same
+> procedure names; loading both into one project causes name collisions.
+
+### Combined Build (single module)
+
 ```
 Experion.xlsm
-├── MigrationTool_V5_FULL   — main conversion engine (this document)
-├── modConfig               — configuration loader
-└── modInit_V4              — output folder + Report workbook creation
+└── MigrationToolV5_AllInOne   — engine + config + init, fused into one module
 ```
+
+### Modular Build (11 modules)
+
+```
+Experion.xlsm
+├── modV5Globals     — shared Public state + constants (all g_* and Const)
+├── modV5Main        — RunMigration + 13-step pipeline
+├── modV5FileIO      — HTM read (CP1250) + PDIX write (UTF-8)
+├── modV5Dom         — PreParseBehaviors, MSHTML load, scale ratio
+├── modV5Traversal   — TraverseNode, MergeProperties, EmitGroup
+├── modV5Convert     — all ConvertXxxToSymbol leaf converters
+├── modV5Pdix        — BuildPdix envelope builder
+├── modV5Report      — TreeView / Mapping / Errors / Summary sheets
+├── modV5Helpers     — coercion, JSON escape, colour / HDX / CSS parsing
+├── modConfig        — configuration loader
+└── modInit_V4       — output folder + Report workbook creation
+```
+
+In the modular build, the engine's module-level state was promoted from `Private`
+to `Public` in `modV5Globals`, and every engine procedure was made `Public` so
+calls resolve across module boundaries. The combined build keeps that state
+module-`Private` because everything lives in one module.
+
+The original 3-file source under `src/` (`MigrationTool_V5_FULL`, `modConfig`,
+`modInit_V4`) remains importable on its own — it is the master from which both
+builds are generated. **This document's section/procedure references map onto all
+three packagings identically**, since the procedure set is the same.
 
 ### Data Flow
 
@@ -129,7 +171,15 @@ Experion.xlsm
 
 ## 4. Module Reference
 
-### 4.1 MigrationTool_V5_FULL (Main Engine)
+> **Packaging note.** The procedures below are the canonical V5 engine. In the
+> **combined** build they all live in `MigrationToolV5_AllInOne`; in the
+> **modular** build they are distributed across the `modV5*` modules (see the
+> map in Section 3). The procedure *signatures and behaviour are identical* in
+> every packaging — only the file they reside in differs. Where this section
+> says "Private", that is the original single-module scope; in the modular build
+> these are promoted to `Public` so they can be called across modules.
+
+### 4.1 Engine Procedures (MigrationTool_V5_FULL / MigrationToolV5_AllInOne / modV5* set)
 
 #### Public Interface
 
@@ -137,7 +187,7 @@ Experion.xlsm
 |----------------|--------------------------------------------|
 | `RunMigration()` | Single public entry point. 13-step pipeline. |
 
-#### Key Private Procedures
+#### Key Procedures (single-module scope shown; `Public` in the modular build)
 
 | Procedure                   | Role        | Description                                                                         |
 |-----------------------------|-------------|-------------------------------------------------------------------------------------|
