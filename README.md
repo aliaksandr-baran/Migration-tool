@@ -3,45 +3,106 @@
 Converts Honeywell Experion DCS operator screens (`.htm`) to OSIsoft PI Vision display files (`.pdix` JSON).
 
 **Language:** VBA (Microsoft Excel 2016+, Windows 10/11)  
-**Status:** V4.3 — static geometry migrated, live data not yet connected
+**Active version:** V5.0 — recursive leaf-only migration, group-and-rotate, polygon/wedge/roundrect support  
+**Branch:** `feature/v5-full-migration`
 
 ---
 
-## Quick Start
+## Quick Start (V5)
 
 1. Open `config/Experion.xlsx` in Excel (enable macros)
-2. Import the 3 VBA modules from `src/` into the VBA editor (Alt+F11 → File → Import)
+2. Import the 3 VBA modules from `src/` into the VBA editor (Alt+F11 → File → Import):
+   - `MigrationTool_V5_FULL.bas`
+   - `modConfig.bas`
+   - `modInit_V4.bas`
 3. Run the `RunMigration` macro
 4. Select an HTM file from `samples/` when prompted
-5. Output appears in a dated folder next to the source HTM
+5. Output lands in a dated `Output_Migration_YYYY-MM-DD\` folder next to the HTM
+
+Two files are produced:
+- `<basename>.pdix` — PI Vision import file (UTF-8 JSON)
+- `<basename>_Report.xlsx` — audit workbook (Summary / Errors / Mapping / TreeView)
 
 ---
 
 ## Repository Structure
 
 ```
-src/                         Active VBA source code (3 modules)
-samples/FCC3112/             Test screen 1: input HTM + reference PDIX
-samples/FCC3201/             Test screen 2: input HTM + reference PDIX
-output/                      Last tool run results
-config/Experion.xlsx         Configuration workbook (sheets: Inputs, Screens, Styles, HDX)
-docs/                        Technical documentation
-archive/                     Old versions (v1, v2, v3, legacy)
-ANALYSIS.md                  Detailed gap analysis: what works, what is missing
+src/                            Active VBA source code
+  MigrationTool_V5_FULL.bas     V5 main module (recursive, group-and-rotate)
+  MigrationTool_V4_FULL.bas     V4 baseline (preserved, do not modify)
+  modConfig.bas                 Configuration loader (Inputs/Screens/Styles/HDX sheets)
+  modInit_V4.bas                Output folder + Report.xlsx creation
+
+samples/
+  FCC3112/
+    FCC3112.htm                 Source DCS screen (CP1250 encoded)
+    FCC3112_reference.pdix      Verified reference output (568 symbols)
+    FCC3112_files/              bindings.xml, DS_datasource1.dsd, .cnf.xml
+  FCC3201/
+    FCC3201.htm
+    FCC3201_reference.pdix
+    FCC3201_files/
+
+config/Experion.xlsx            Configuration workbook
+output/                         Last tool run results
+docs/
+  Doc_V4_EN.md                  V4 technical reference
+  Doc_V5_EN.md                  V5 technical reference (this version)
+  Project_Analysis.md           Project overview
+archive/                        Legacy code and old versions
+ANALYSIS.md                     Gap analysis and V5 status
+README.md                       This file
 ```
 
-## Current Capability
+---
 
-| Object Type     | Status |
-|-----------------|--------|
-| Lines           | ✅ Working |
-| Polylines       | ✅ Working |
-| Rectangles      | ✅ Working |
-| Ellipses        | ✅ Working |
-| Polygons        | ❌ Not implemented |
-| Roundrects      | ❌ Not mapped (one-line fix) |
-| Static text     | ⚠️ Wrong type name (`"text"` instead of `"statictext"`) |
-| Value (live data)| ❌ Not implemented — no PI tag binding |
-| Vertical gauge  | ❌ Not implemented |
+## Capability Matrix
 
-See `ANALYSIS.md` for full details and fix priorities.
+| Object Type       | V4.3     | V5.0     | Notes                                    |
+|-------------------|----------|----------|------------------------------------------|
+| Lines             | ✅        | ✅        |                                          |
+| Polylines         | ✅        | ✅        |                                          |
+| Rectangles        | ✅        | ✅        |                                          |
+| Ellipses          | ✅        | ✅        |                                          |
+| Polygons          | ❌        | ✅        | Valve bodies, triangles, closed shapes   |
+| Roundrects        | ❌        | ✅        | Mapped to `rectangle` (PDIX has no roundrect) |
+| Wedge             | ❌        | ✅        | Approximated as polygon                  |
+| Static text       | ⚠️ wrong type | ✅   | Fixed: `statictext`, correct JSON fields |
+| Rotation          | ❌        | ✅        | Group-and-rotate model (legacy-matching) |
+| Value (live data) | ❌        | ❌        | Deferred — binding chain not yet parsed  |
+| Vertical gauge    | ❌        | ❌        | Deferred                                 |
+| Multistate        | ❌        | ❌        | Deferred                                 |
+
+---
+
+## Architecture Summary (V5)
+
+```
+HTM (CP1250)
+    │
+    ├─ PreParseBehaviors()   extract BEHAVIOR: tokens before MSHTML strips them
+    ├─ LoadHtmlDom()         build MSHTML in-process DOM
+    ├─ ParseScreenDom()      read canvas size, background color
+    ├─ CalculateScaleRatio() uniform scale = min(PIV_W/DCS_W, PIV_H/DCS_H)
+    │
+    └─ TraverseFromPage()
+           │
+           TraverseNode()  ← returns Collection of symbol names
+                │
+                ├─ LEAF (0 DIV children)
+                │      ConvertLeaf()  → dispatch to ConvertXxxToSymbol()
+                │                       returns symbol name string
+                │
+                └─ CONTAINER (1+ DIV children)
+                       recurse children with rotation reset to 0
+                       if container has rotation: EmitGroup(names, rot)
+                       return names (or [groupName])
+```
+
+**Group-and-rotate rule:** A container node with nonzero rotation wraps its
+children's symbols in a PDIX `group` symbol. The group carries the `Rotation`
+field; children are emitted with rotation 0. This matches the legacy ProcessBook
+SDK model exactly.
+
+See `docs/Doc_V5_EN.md` for the full technical reference.
