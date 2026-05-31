@@ -1,0 +1,53 @@
+# ============================================================================
+#  .gitignore — HTM -> PDIX Migration Tool
+# ============================================================================
+
+# --- LaTeX build artifacts (keep .tex and .pdf; ignore the rest) ---
+*.aux
+*.log
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.synctex(busy)
+*.out
+*.toc
+*.lof
+*.lot
+*.nav
+*.snm
+*.vrb
+*.bbl
+*.blg
+*.run.xml
+*.bcf
+.latexmkrc
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# --- Office / Excel temp + lock files ---
+~$*.xlsx
+~$*.xlsm
+~$*.docx
+~$*.pptx
+*.tmp
+
+# --- Unpacked Office packages (regenerable extraction artifacts) ---
+unpacked_*/
+
+# --- OS / editor junk ---
+.DS_Store
+Thumbs.db
+desktop.ini
+*~
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# --- Tool run outputs (dated migration folders next to HTM) ---
+Output_Migration_*/

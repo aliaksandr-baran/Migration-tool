@@ -2,7 +2,18 @@
 
 **Version:** 4.3 (sheets-in-self)  
 **Platform:** Microsoft Excel / VBA  
-**Date:** 2026-05-19
+**Date:** 2026-05-19  
+**Status:** 🔒 Preserved baseline — superseded by V5
+
+> **This documents the V4.3 baseline**, which is retained unchanged in
+> `src/MigrationTool_V4_FULL.bas` as a smoke-tested reference (481 symbols:
+> rect / line / polyline / text / ellipse only). It draws every element it
+> encounters and has no `%`-coordinate resolution, polygon/roundrect/wedge
+> support, rotation, or the `statictext` type fix.
+>
+> **For current work use V5** — see [`Doc_V5_EN.md`](Doc_V5_EN.md). V5 adds
+> leaf-only drawing, group-and-rotate, full static type coverage, and ships in
+> two build variants (combined / modular). Do not modify V4.
 
 ---
 
