@@ -1,11 +1,20 @@
-# V5 — Combined (Single-Module) Build
+# Combined (Single-Module) Builds — V6 (active) and V5
 
-This is the **all-in-one** build of the V5 migration tool: the three V5 modules
-fused into a single importable `.bas` file.
+This folder holds the **all-in-one** packaging of the migration tool: every
+module fused into a single importable `.bas` file.
 
-| File                          | Contains                                                        |
-|-------------------------------|-----------------------------------------------------------------|
-| `MigrationToolV5_AllInOne.bas`| Engine + configuration loader + output/report lifecycle — one module |
+| File                              | Contains                                                              | Status |
+|------------------------------------|------------------------------------------------------------------------|--------|
+| `MigrationToolV6_AllInOne.bas`     | V6 engine (V5 + shape-object migration) + config loader + report lifecycle | **Active** |
+| `MigrationToolV5_AllInOne.bas`     | V5 engine + config loader + report lifecycle                          | Preserved baseline |
+
+V6 adds migration for HSC **shape objects** (`class="hsc.shape.1"`, `.sha`
+library references: valve bodies, GSH navigation icons, page/ack
+push-buttons) that V5 silently dropped as `UNSUPPORTED`. See the root
+[`README.md`](../../README.md) Capability Matrix and
+[`ANALYSIS.md`](../../ANALYSIS.md) for the full write-up. V5 is unmodified
+and kept for reference/rollback — use it only if you need to reproduce a
+pre-shape-migration result.
 
 ## When to use this build
 
@@ -17,25 +26,28 @@ fused into a single importable `.bas` file.
 
 1. Open `config/Experion.xlsx` in Excel (enable macros).
 2. VBA editor (Alt+F11) → *File → Import File…* → select
-   `MigrationToolV5_AllInOne.bas`.
+   `MigrationToolV6_AllInOne.bas` (use the V5 file instead only if you
+   deliberately want the pre-shape-migration baseline).
 3. Run the `RunMigration` macro.
+
+> ⚠️ Import **one** file only — never both V5 and V6 (or combined + modular)
+> in the same project. They define the same procedure names and would collide.
 
 ## Relationship to the modular build
 
-This file is generated to be **functionally identical** to `src/modular/`.
-Same 91 procedures, same behaviour. The only difference is packaging:
+Each combined file is generated to be **functionally identical** to its
+counterpart in `src/modular/`. Same procedures, same behaviour. The only
+difference is packaging:
 
 - **Combined** — everything in one module (state is module-`Private`).
-- **Modular** — split across nine modules (state is `Public` in `modV5Globals`).
-
-> ⚠️ **Do not import both builds into the same project.** They define the same
-> procedure names and would collide. Pick one.
+- **Modular** — split across nine engine modules (state is `Public` in
+  `modV6Globals` / `modV5Globals`).
 
 ## Layout inside the file
 
 1. **Declarations** — all module-level constants and state, gathered at the top
    (required by VBA: declarations must precede the first procedure):
-   - from `MigrationTool_V5_FULL` (PIV canvas constants, type markers, traversal state)
+   - from `MigrationTool_V6_FULL` (PIV canvas constants, type markers, traversal state)
    - from `modConfig` (configuration globals + defaults)
    - from `modInit_V4` (report workbook handles, sheet/status constants)
 2. **Procedures** — grouped by their original module, in pipeline order.

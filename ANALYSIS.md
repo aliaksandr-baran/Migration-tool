@@ -1,8 +1,111 @@
 # HTM → PDIX Migration Tool — Status Analysis
 
-**Tool version:** V5.0 (VBA, Excel 2016+)  
-**Analysis date:** 2026-05-30  
+**Tool version:** V6.0 (VBA, Excel 2016+) — see §0 for what's new; sections
+1-8 below are the original V5 analysis and still apply unchanged to V6's
+inherited engine (traversal, coordinates, rotation, colour handling).  
+**Analysis date:** 2026-05-30 (V5); V6 update 2026-08-05  
 **Branch:** `feature/v5-full-migration`
+
+---
+
+## 0. V6 Update — Shape-Object Migration
+
+### 0.1 The gap
+
+Honeywell HDX marks every `.sha` shape-library reference (valve bodies, GSH
+navigation icons, page/ack push-buttons) with `class="hsc.shape.1"` and
+`BEHAVIOR: url(#HSCShapeLinkBehavior) url(#HDXVectorFactory#shapelink)`. In
+the two sample screens these account for **87** (`FCC3112`) and **60**
+(`FCC3201`) elements — a sizeable, previously undocumented category that sat
+outside both the README Capability Matrix and this file.
+
+Measured by walking the actual HTM DOM (see `analyze_shapes.py` methodology
+below), shapelink elements split into two structurally different groups:
+
+| Group | FCC3112 | FCC3201 | DOM shape | V5 outcome |
+|-------|--------:|--------:|-----------|------------|
+| **Composite** — children are ordinary DIV primitives (rect/roundrect/polygon/wedge/text/line) | 81 | 54 | CONTAINER (≥1 DIV child) | Already migrated correctly — containers never dispatch on their own `type`, they just recurse. Only the audit trail (TreeView/Mapping "Type" column) was wrong. |
+| **Leaf** — sole child is a non-DIV control (`<INPUT type=button>`: page-navigation / alarm-ack buttons) | 6 | 6 | LEAF (0 DIV children) | **Silently dropped.** `ConvertLeaf` hit `Case Else` → `STATUS_UNSUPPORTED`, no symbol emitted. |
+
+### 0.2 Root cause
+
+`DetectElementType`'s BEHAVIOR-token parser (`ExtractBehaviorType`) walks
+from the 1st to the 2nd `#` in the `BEHAVIOR:` string and takes everything up
+to the next `)`. That works for every ordinary primitive, whose BEHAVIOR is a
+single `url(#HDXVectorFactory#<type>)` token (exactly 2 hashes). Shapelink's
+BEHAVIOR carries an **extra leading token**,
+`url(#HSCShapeLinkBehavior) url(#HDXVectorFactory#shapelink)` — 3 hashes
+total — which shifts the 2-hash window and extracts the garbage string
+`"hdxvectorfactory#shapelink"` instead of a clean type. That string matches
+no `Case` branch in `ConvertLeaf`, so any shapelink that reaches it as a bare
+leaf falls straight to `UNSUPPORTED`.
+
+`TYPE_VALVE` and `TYPE_INDICATOR` were already stubbed as constants in every
+V4/V5 build (`modV5Globals.bas` etc.) but never wired to any detection logic
+or converter — dead code, apparently reserved for exactly this kind of work
+but never finished. They are left untouched and still unused; `HSCIndicatorBehavior`
+(4 elements in FCC3112, matching the "4 vertical gauge" count in §4 below) is
+a live-data element, out of scope here, and `TYPE_VALVE` was never wired to
+anything in the first place.
+
+### 0.3 The fix
+
+1. **Robust detection, independent of the fragile hash parse.** `ReadOwnProperties`
+   now also reads the node's `class` (via `objNode.className`, falling back to
+   `getAttribute("class")`). A new **Stage 0** in `DetectElementType` checks
+   `Left(LCase(Trim(strClass)), 9) = "hsc.shape"` and classifies the node as
+   `TYPE_SHAPE` immediately — before the BEHAVIOR-dict lookup ever runs. This
+   fixes classification for *every* shapelink node (composite and leaf alike),
+   which incidentally also cleans up the TreeView/Mapping "Type" column for
+   the 81/54 composite shapes that were already migrating correctly.
+2. **A converter for the leaf case.** `ConvertShapeToSymbol()` handles shapes
+   that reach `ConvertLeaf` as a bare leaf. The actual vector artwork lives in
+   an external `.sha` file (proprietary format, not shipped with the HTM
+   export, not parsed by this tool), so there is no geometry to recover. The
+   function delegates straight to `ConvertRectToSymbol()` — the same
+   bounding-box-placeholder approximation V5 already uses for `roundrect` —
+   and sets a Mapping-sheet note (`"shapelink placeholder: '<id>' references
+   an external .sha shape file (not parsed); emitted bounding-box rectangle
+   in its place"`) so a reviewer can find and manually replace every
+   approximated icon.
+3. **Scope boundary.** Only the `hsc.shape` class signal is touched. The
+   generic `ExtractBehaviorType` hash-walk, and every other object family
+   (`HDXAlphaBehavior`/value bindings, `AlarmStateIconFactory`/multistate,
+   `HSCIndicatorBehavior`/vertical gauge) are untouched — those remain the
+   already-documented "Deferred" items in §4 below, not part of this change.
+
+### 0.4 Where it lives
+
+Same convention as V4 → V5: V5 is preserved unmodified, V6 is a full new
+snapshot (`src/MigrationTool_V6_FULL.bas`, `src/combined/MigrationToolV6_AllInOne.bas`,
+`src/modular/modV6*.bas`). The patch touches exactly:
+
+- `modV6Globals.bas` — new `TYPE_SHAPE = "shape"` constant.
+- `modV6Traversal.bas` — `ReadOwnProperties` reads `class`; `DetectElementType`
+  gains the Stage 0 check above (new 4th parameter `strClass`).
+- `modV6Convert.bas` — new `ConvertShapeToSymbol()`; `ConvertLeaf` gains a
+  `Case TYPE_SHAPE` dispatch; the MIGRATED `LogMapping` call now forwards
+  `strNote` instead of a hardcoded `""` (harmless for every other type, which
+  never sets it on success).
+
+### 0.5 What this does NOT do
+
+No `.sha` file parser was written — the placeholder is geometry-only
+(position + size from the DOM, same as every other type), not a recreation of
+the original icon artwork. Value bindings, vertical gauges, and multistate
+colour (§4 below) remain deferred, unchanged from V5.
+
+### 0.6 Verification method (no Windows/Excel available)
+
+This tool is VBA-only and requires MSHTML + Excel COM objects that don't
+exist on this Linux environment, so the change could not be executed
+end-to-end. Verification was static: a standalone Python script
+(`html.parser`-based, no external deps) walked the real DOM of both sample
+HTM files to confirm the composite-vs-leaf split above (81/6 and 54/6), and
+the exact `ConvertRectToSymbol` code path was hand-traced against a real leaf
+example (`shape040`, `.\FCC3112_files\All_ButtonAckPage_eoc_01.sha`,
+40×40px, no `FillColor`/`LineColor` in `hdxproperties`) to confirm it
+produces a valid, non-empty, correctly-positioned `rectangle` symbol.
 
 ---
 
@@ -149,7 +252,8 @@ The **true reference** is `samples/FCC3112/FCC3112_reference.pdix` (manually ver
 ```
 /
 ├── src/
-│   ├── MigrationTool_V5_FULL.bas   ← ACTIVE: V5 conversion engine
+│   ├── MigrationTool_V6_FULL.bas   ← ACTIVE: V6 conversion engine (V5 + shape objects)
+│   ├── MigrationTool_V5_FULL.bas   ← PRESERVED: V5 baseline
 │   ├── MigrationTool_V4_FULL.bas   ← PRESERVED: V4 baseline (smoke-tested, 481 symbols)
 │   ├── modConfig.bas               ← reads Inputs/Screens/Styles/HDX sheets
 │   └── modInit_V4.bas              ← output folder + Report.xlsx creation
@@ -184,11 +288,11 @@ The **true reference** is `samples/FCC3112/FCC3112_reference.pdix` (manually ver
 
 ---
 
-## 8. How to Run (V5)
+## 8. How to Run (V6)
 
 1. Open `config/Experion.xlsx` in Excel (enable macros)
 2. Import the 3 `.bas` files from `src/` into the VBA editor (Alt+F11 → File → Import)
-   - Import `MigrationTool_V5_FULL.bas` (not V4)
+   - Import `MigrationTool_V6_FULL.bas` (not V4 or V5)
    - Import `modConfig.bas`
    - Import `modInit_V4.bas`
 3. Run `RunMigration` macro
@@ -196,4 +300,6 @@ The **true reference** is `samples/FCC3112/FCC3112_reference.pdix` (manually ver
 5. Output lands in `samples/FCC3112/Output_Migration_YYYY-MM-DD\`
 
 Compare output against `samples/FCC3112/FCC3112_reference.pdix` to measure progress.
-Open `_Report.xlsx` to audit the Mapping, Errors, and TreeView sheets.
+Open `_Report.xlsx` to audit the Mapping, Errors, and TreeView sheets — filter
+the Mapping sheet's Note column for `"shapelink placeholder"` to find every
+shape-object placeholder V6 emitted.
