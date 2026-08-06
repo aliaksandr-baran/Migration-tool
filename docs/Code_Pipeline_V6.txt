@@ -1,0 +1,1101 @@
+================================================================================
+ HTM -> PDIX MIGRATION TOOL -- CODE PIPELINE / FUNCTION CALL-FLOW REFERENCE
+ Active engine version: V6.0   |   Language: VBA (Excel 2016+, Windows)
+================================================================================
+
+SCOPE OF THIS DOCUMENT
+-----------------------------------------------------------------------------
+This documents the ACTIVE engine (V6) as laid out in the MODULAR build:
+
+    src/modular/modV6Globals.bas
+    src/modular/modV6Main.bas
+    src/modular/modV6FileIO.bas
+    src/modular/modV6Dom.bas
+    src/modular/modV6Traversal.bas
+    src/modular/modV6Convert.bas
+    src/modular/modV6Pdix.bas
+    src/modular/modV6Report.bas
+    src/modular/modV6Helpers.bas
+    src/modular/modConfig.bas
+    src/modular/modInit_V4.bas
+
+The COMBINED build (src/combined/MigrationToolV6_AllInOne.bas) and the single
+source file (src/MigrationTool_V6_FULL.bas) contain the EXACT SAME procedures
+fused into one module -- every function name and call below applies to them
+unchanged; only the file boundaries differ. Pick one build, never mix them.
+
+V5 (src/modular/modV5*.bas, src/MigrationTool_V5_FULL.bas) and V4
+(src/MigrationTool_V4_FULL.bas) are earlier, preserved baselines that share
+almost the same architecture -- see "VERSION DIFFERENCES" at the end.
+
+The tool runs as an Excel macro (VBA project imported into config/Experion.xlsx).
+There is no external interpreter/runtime -- "running the pipeline" means
+clicking Run on the RunMigration macro inside Excel.
+
+
+================================================================================
+ 1. TEN-SECOND SUMMARY
+================================================================================
+
+  User picks an .htm file (a Honeywell Experion DCS operator-screen export)
+      |
+      v
+  Tool reads it TWICE:
+      (a) as raw text (CP1250 codepage)   -> regex-free hand parse of
+          BEHAVIOR: tokens, because MSHTML strips them once parsed
+      (b) as a parsed DOM (MSHTML "htmlfile" COM object)
+      |
+      v
+  Recursively walks the DOM tree starting at id="Page":
+      - LEAF node   (0 DIV children)  -> converted to exactly one PDIX symbol
+                                          (line/polyline/rect/oval/polygon/
+                                          wedge/text/shape)
+      - CONTAINER node (>=1 DIV child) -> never drawn itself; recurses into
+                                          children; if it carries rotation,
+                                          wraps its children's symbols in a
+                                          PDIX "group" symbol instead
+      |
+      v
+  All symbol JSON fragments are assembled into one PDIX (JSON) document and
+  written to disk (UTF-8, no BOM), alongside an audit Report.xlsx workbook
+  (TreeView / Mapping / Errors / Summary sheets) built from in-memory buffers.
+
+
+================================================================================
+ 2. HIGH-LEVEL DIAGRAM
+================================================================================
+
+  HTM file (CP1250)
+      |
+      +-- PreParseBehaviors()    extract BEHAVIOR: tokens before MSHTML strips them
+      +-- LoadHtmlDom()          build MSHTML in-process DOM
+      +-- ParseScreenDom()       read canvas size + background color (id=Background)
+      +-- CalculateScaleRatio()  uniform scale = min(PIV_W/DCS_W, PIV_H/DCS_H)
+      |
+      +-- TraverseFromPage()
+             |
+             TraverseNode()  <-- recursive; returns Collection of symbol names
+                  |
+                  +-- LEAF (0 DIV children)
+                  |      ConvertLeaf()  -> dispatch to ConvertXxxToSymbol()
+                  |                        returns the symbol's name
+                  |
+                  +-- CONTAINER (1+ DIV children)
+                         recurse into children with rotation reset to 0
+                         if container itself is rotated: EmitGroup(names, rot)
+                         return names (or [groupName]) up to its own parent
+      |
+      +-- BuildPdix()            wrap all symbol JSON into the PDIX envelope
+      +-- WriteUtf8()            write <basename>.pdix
+      +-- Flush*Sheet()          write TreeView / Mapping / Errors / Summary
+                                 sheets into <basename>_Report.xlsx
+
+
+================================================================================
+ 3. MODULE MAP  (src/modular/, 11 files = 9 engine modules + 2 companions)
+================================================================================
+
+  modV6Globals.bas    Constants + Public module-level state (g_*). No procedures.
+  modV6Main.bas       RunMigration() entry point + 13-step orchestration.
+  modV6FileIO.bas     HTM file picker/reader (CP1250); PDIX file writer (UTF-8).
+  modV6Dom.bas        BEHAVIOR pre-parse, MSHTML DOM load, canvas size, scale ratio.
+  modV6Traversal.bas  Recursive DOM walk, property inheritance, type detection.
+  modV6Convert.bas    Leaf -> PDIX symbol JSON converters (7 shape kinds) + groups.
+  modV6Pdix.bas       Final PDIX envelope (wraps all symbols in the display JSON).
+  modV6Report.bas     TreeView / Mapping / Errors / Summary sheet buffer + flush.
+  modV6Helpers.bas    Low-level string/number/color/CSS/HDX parsing utilities.
+  modConfig.bas       Reads Inputs/Screens/Styles/HDX sheets from Experion.xlsx.
+  modInit_V4.bas      Output-folder + Report.xlsx lifecycle; Excel runtime save/restore.
+
+  Dependency direction (every arrow is an allowed caller -> callee relationship):
+
+      modV6Main
+         |-- modInit_V4      (InitGlobal / InitScreen / FinalizeReport / CleanupGlobal)
+         |-- modConfig       (LoadConfig)
+         |-- modV6FileIO     (PromptForHtmFile / ReadHtmFile / WritePdixFile)
+         |-- modV6Dom        (PreParseBehaviors / LoadHtmlDom / ParseScreenDom / CalculateScaleRatio)
+         |-- modV6Traversal  (TraverseFromPage)
+         |-- modV6Report     (FlushTreeViewSheet / FlushMappingSheet / FlushErrorsSheet / WriteSummarySheet)
+
+      modV6Traversal  -->  modV6Convert   (ConvertLeaf, EmitGroup, CloneDict, NormalizeRotation)
+      modV6Traversal  -->  modV6Report    (LogTreeNode, LogMapping)
+      modV6Convert    -->  modV6Report    (LogMapping)
+      modV6FileIO     -->  modV6Pdix      (BuildPdix, from WritePdixFile)
+      modV6Pdix       -->  modConfig      (LookupScreenDescription)
+
+      modV6Helpers is a LEAF module: everything above calls into it for
+      string/number/color/CSS/HDX parsing, but it calls nothing else in the
+      engine (it only calls VBA built-ins).
+
+  Because the engine was split out of one big module, every shared variable
+  lives in modV6Globals as Public, and every procedure is Public so it is
+  callable across module boundaries (a few modConfig/modInit_V4 helpers stay
+  Private -- noted as such in section 6).
+
+
+================================================================================
+ 4. ENTRY POINT: RunMigration()  -- THE 13-STEP PIPELINE
+================================================================================
+File: modV6Main.bas   |   Signature: Public Sub RunMigration()
+Triggered by: the user running the "RunMigration" macro from Excel.
+
+  Step  0.  InitGlobal()                            [modInit_V4]
+            -- saves current Excel settings, switches Excel into batch mode
+               (ScreenUpdating/Events/Alerts off, manual calc), starts g_dblTimeStart.
+
+  Step  0b. LoadConfig()                             [modConfig]
+            -- reads Inputs / Screens / Styles / HDX sheets from THIS workbook
+               (Experion.xlsx); falls back to hardcoded defaults per-sheet if
+               a sheet is missing.
+
+  Step  1.  PromptForHtmFile()                       [modV6FileIO]
+            -- Application.GetOpenFilename file-open dialog, filtered to *.htm.
+               Empty string => user cancelled => jump to Cleanup.
+
+  Step  2.  InitScreen(strHtmPath)                   [modInit_V4]
+            -- builds "Output_Migration_YYYY-MM-DD\" next to the HTM file,
+               computes g_strPdixPath / g_strReportPath, creates a fresh
+               Report.xlsx workbook (CreateReportWorkbook) with 4 named,
+               headered sheets.
+            then RunMigration calls ResetCounters()   [modV6Main]
+            -- zeroes every counter/index and (re)creates the 4 symbol
+               bounding-box registry dictionaries (g_dictSymL/T/W/H).
+
+  Step  3.  ReadHtmFile(strHtmPath)                  [modV6FileIO]
+            -- reads the file as Windows-1250 text via ADODB.Stream (falls
+               back to FileSystemObject ANSI read if ADODB fails).
+
+  Step  4.  PreParseBehaviors(strHtmContent)          [modV6Dom]
+            -- hand-scans the RAW HTML text for every <DIV ... id=... BEHAVIOR:...>
+               and records id -> element-type BEFORE the DOM parser strips the
+               BEHAVIOR CSS attribute. Result stored in g_dictBehaviors.
+
+  Step  5.  LoadHtmlDom(strHtmContent)                [modV6Dom]
+            -- creates an "htmlfile" COM object, writes the HTML into it,
+               producing a real MSHTML DOM (objDoc). Nothing => abort.
+
+  Step  6.  ParseScreenDom(objDoc)                    [modV6Dom]
+            -- reads the id="Background" (or "Page") element's inline style
+               for width/height/background-color -> dictBgData.
+            then CalculateScaleRatio(dictBgData)      [modV6Dom]
+            -- sets g_dblScaleRatio = min(PIV_MAX_WIDTH/W, PIV_MAX_HEIGHT/H)
+               and stores g_dblCanvasW / g_dblCanvasH.
+
+  Step  7.  (inline in RunMigration, no function call)
+            -- ReDim's the 4 big accumulator arrays: g_arrSymbols(8191),
+               g_arrTreeRows(16383,..), g_arrMapRows(16383,..), g_arrErrRows(4095,..).
+
+  Step  8.  TraverseFromPage(objDoc)                  [modV6Traversal]
+            -- locates the id="Page" root element and kicks off the recursive
+               walk: TraverseNode(objPage, dictRoot, 0). THIS IS THE CORE OF
+               THE TOOL -- see section 5 for the full recursive call tree.
+
+  Step  9.  WritePdixFile(dictBgData)                 [modV6FileIO]
+            -- calls BuildPdix() [modV6Pdix] to assemble the final JSON string,
+               then WriteUtf8() [modV6FileIO] to write <basename>.pdix
+               (UTF-8, BOM stripped) to g_strPdixPath.
+
+  Step 10.  FlushTreeViewSheet()                      [modV6Report]
+            FlushMappingSheet()                       [modV6Report]
+            FlushErrorsSheet()                         [modV6Report]
+            WriteSummarySheet()                        [modV6Report]
+            -- one bulk array-write per sheet from the in-memory buffers built
+               up during traversal, then per-row status coloring + autofit.
+
+  Step 11.  Set objDoc = Nothing
+            -- releases the MSHTML COM object (must happen AFTER all writes
+               that might still read from dictionaries derived from it).
+
+  Step 12.  FinalizeReport()                          [modInit_V4]
+            -- activates the Summary sheet, SaveAs's the Report workbook to
+               g_strReportPath (xlsx), closes it.
+
+  Step 13.  CleanupGlobal()                           [modInit_V4]
+            -- (idempotent) closes the Report workbook if still open, then
+               RestoreExcelSettings() [modInit_V4, Private] to undo Step 0's
+               batch-mode changes.
+
+  Finally:  MsgBox BuildResultMessage()                [modV6Main]
+            -- builds and shows the "Migration finished..." summary popup
+               (node/leaf/container counts, MIGRATED/UNSUPPORTED/SKIPPED/
+               ERRORS counts, migration rate %, elapsed time, output paths).
+
+  Error path (On Error GoTo ErrHandler at the top of RunMigration):
+      ErrHandler -> CleanupGlobal() -> MsgBox "Migration error <n>: <desc>"
+  Cancel path (user closed the file picker in Step 1):
+      Cleanup -> CleanupGlobal() -> Exit Sub (silent, no message)
+
+
+================================================================================
+ 5. THE RECURSIVE CORE -- TraverseNode() FULL CALL TREE
+================================================================================
+This is the heart of the tool (Step 8 above expanded). TraverseNode() is a
+Function returning a Collection of symbol names, and it calls ITSELF once per
+DIV child, so the indentation below both means "calls" and "recursion depth".
+
+TraverseFromPage(objDoc)                                        [modV6Traversal]
+  |-- objDoc.getElementById("Page")            (fallback: objDoc.body)
+  |-- objDoc.getElementsByTagName("DIV")       -> g_lngTotalDivs (progress denom)
+  |-- NewPropDict()                                              [modV6Traversal]
+  |       builds an empty property dict with every key defaulted (id, type,
+  |       left/top/width/height, rotation, linecolor, fillcolor, points, ...)
+  |-- TraverseNode(objPage, dictRoot, depth=0)   ------------------------+
+                                                                          |
+  TraverseNode(objNode, dictParent, lngDepth)  <================= RECURSIVE
+    |
+    |-- MergeProperties(objNode, dictParent)                     [modV6Traversal]
+    |     |-- NewPropDict()                                      [modV6Traversal]
+    |     |-- (copies every key from dictParent)
+    |     |-- ReadOwnProperties(objNode)                         [modV6Traversal]
+    |     |     |-- objNode.getAttribute("id"/"style"/"hdxproperties"),
+    |     |     |     objNode.className (own CSS class)
+    |     |     |-- DetectElementType(strId, strHdx, strStyle, strClass)  [modV6Traversal]
+    |     |     |     |-- Stage 0: strClass starts with "hsc.shape" -> TYPE_SHAPE  (V6-only)
+    |     |     |     |-- Stage 1: g_dictBehaviors lookup (from PreParseBehaviors, Step 4)
+    |     |     |     |-- Stage 2: ExtractBehaviorTypeAnywhere(strStyle)   [modV6Traversal]
+    |     |     |     |     '-- ExtractBehaviorType(strChunk, pos)         [modV6Dom]
+    |     |     |     |-- Stage 3: id-prefix heuristic ("line"/"rect"/"oval"/"text"/"value"/"polyline")
+    |     |     |     '-- Stage 4: ParseHdxStr(strHdx,"points")            [modV6Helpers]
+    |     |     |           point-count fallback (4 tokens=line, 6+=polyline)
+    |     |     |-- ParseStylePxUnit(strStyle,"left"/"top"/"width"/"height", ByRef unit)  [modV6Helpers]  x4
+    |     |     |-- ParseHdxNum(strHdx,"rotation"/"linewidth"/"startarrow"/"endarrow")    [modV6Helpers]
+    |     |     |-- ParseHdxStr(strHdx,"linecolor"/"fillcolor"/"points"/"pointtypes")     [modV6Helpers]
+    |     |     |-- ParseStyleFontSize(strStyle)                          [modV6Helpers]
+    |     |     |     '-- ParseStyleColorBoundary(strStyle,"font-size")    [modV6Helpers]
+    |     |     |-- ParseStyleColorBoundary(strStyle,"color")             [modV6Helpers]
+    |     |     |-- objNode.innerText  -> dict("text")
+    |     |     '-- ParseHdxTag(strHdx)                                   [modV6Helpers]
+    |     |           '-- ParseHdxStr(...) x4 (PointName/PV/OP + PointParameter/Parameter)
+    |     |-- SafeDbl(...) / SafeStr(...)   (repeated -- % vs px coordinate math)  [modV6Helpers]
+    |     '-- OverrideIfPresent(dictRes, dictOwn, key)  (repeated, one call per property key)  [modV6Traversal]
+    |
+    |-- objNode.tagName                                    -> strTagName
+    |-- NormalizeRotation(SafeDbl(dictMerged("rotation")))        [modV6Convert] (+ SafeDbl [modV6Helpers])
+    |-- CountDivChildren(objNode.Children)                        [modV6Traversal]
+    |     '-- TagIsDiv(child)  (repeated, once per child)          [modV6Traversal]
+    |-- LogTreeNode(dictMerged, strTagName, lngDepth, strRole)     [modV6Report]
+    |     |-- EnsureTreeCapacity()                                  [modV6Report]
+    |     '-- SafeStr(...) / SafeDbl(...)  (repeated, one per TreeView column)  [modV6Helpers]
+    |
+    |=== IF lngChildCnt = 0  (LEAF) ==========================================
+    |
+    |-- ConvertLeaf(objNode, dictMerged, strTagName, lngDepth, dblRot)   [modV6Convert]
+    |     |-- NextSymbolName()                     [modV6Convert]  -> "SymbolN" (pre-assigned)
+    |     |-- dispatch on LCase(dictMerged("type")):
+    |     |     |
+    |     |     |-- TYPE_LINE, TYPE_POLYLINE
+    |     |     |     '-- ConvertLineToSymbol(d, ByRef strNote)          [modV6Convert]
+    |     |     |           |-- NormalizeColorToRgba(linecolor)           [modV6Helpers]
+    |     |     |           |-- BuildArrowsJson(startarrow, endarrow)     [modV6Convert]
+    |     |     |           '-- FmtDbl(...)  (repeated, every numeric field)  [modV6Helpers]
+    |     |     |
+    |     |     |-- TYPE_RECT, TYPE_ROUNDRECT
+    |     |     |     '-- ConvertRectToSymbol(d)                         [modV6Convert]
+    |     |     |           |-- NormalizeColorToRgba(fillcolor)           [modV6Helpers]
+    |     |     |           |-- NormalizeColorToRgba(linecolor)           [modV6Helpers]
+    |     |     |           '-- FmtDbl(...)  (repeated)                   [modV6Helpers]
+    |     |     |
+    |     |     |-- TYPE_OVAL
+    |     |     |     '-- ConvertOvalToSymbol(d)                         [modV6Convert]
+    |     |     |           '-- ConvertRectToSymbol(d)  then string-Replace
+    |     |     |               "rectangle" -> "ellipse" in the returned JSON
+    |     |     |
+    |     |     |-- TYPE_TEXT, TYPE_VALUE   (VALUE has no live-data binding
+    |     |     |     yet -- see VERSION DIFFERENCES / deferred features)
+    |     |     |     '-- ConvertTextToSymbol(d)                         [modV6Convert]
+    |     |     |           |-- EscapeJson(text)                          [modV6Helpers]
+    |     |     |           |-- NormalizeColorToRgba(fontcolor / linecolor / fillcolor)  [modV6Helpers]
+    |     |     |           '-- FmtDbl(...)  (repeated)                   [modV6Helpers]
+    |     |     |
+    |     |     |-- TYPE_POLYGON
+    |     |     |     '-- ConvertPolygonToSymbol(d)                      [modV6Convert]
+    |     |     |           '-- ConvertPolygonFromPoints(d, "polygon")    [modV6Convert]
+    |     |     |                 |-- NormalizeColorToRgba(fillcolor / linecolor)  [modV6Helpers]
+    |     |     |                 '-- FmtDbl(...)  (repeated, per point + bbox)    [modV6Helpers]
+    |     |     |
+    |     |     |-- TYPE_WEDGE
+    |     |     |     '-- ConvertWedgeToSymbol(d)                        [modV6Convert]
+    |     |     |           |-- FilterWedgePoints(points, pointtypes)     [modV6Convert]
+    |     |     |           |     (strips the degenerate 2nd "m" path segment)
+    |     |     |           '-- ConvertPolygonFromPoints(dictCopy,"polygon")  [modV6Convert]
+    |     |     |
+    |     |     |-- TYPE_SHAPE   ** V6-only, HSC .sha shapelink leaves **
+    |     |     |     '-- ConvertShapeToSymbol(d, ByRef strNote)          [modV6Convert]
+    |     |     |           '-- ConvertRectToSymbol(d)   (bounding-box placeholder;
+    |     |     |               sets a Mapping-sheet note about the approximation)
+    |     |     |
+    |     |     '-- Case Else -> no converter call; STATUS_UNSUPPORTED,
+    |     |           straight to LogMapping (below) and Exit Function
+    |     |
+    |     |-- EnsureSymCapacity()                    [modV6Convert]  (only if a symbol was produced)
+    |     |-- RegisterSymbol(strSymName, L,T,W,H)     [modV6Convert]  (records PIV bbox for group union)
+    |     '-- LogMapping(dictMerged, strTagName, "LEAF", status, strSymName, strNote)  [modV6Report]
+    |           |-- EnsureMapCapacity()                [modV6Report]
+    |           '-- EnsureErrCapacity()   (only if status = ERROR/UNSUPPORTED/SKIPPED)  [modV6Report]
+    |
+    |=== IF lngChildCnt >= 1  (CONTAINER) ====================================
+    |
+    |-- LogMapping(dictMerged, strTagName, "CONTAINER", STATUS_CONTAINER, "", note)  [modV6Report]
+    |-- CloneDict(dictMerged)                          [modV6Convert]  -> dictChildIn
+    |     (children inherit everything EXCEPT rotation; dictChildIn("rotation") = 0)
+    |-- for each DIV child of objNode:
+    |     |-- TagIsDiv(objChild)                        [modV6Traversal]
+    |     '-- TraverseNode(objChild, dictChildIn, lngDepth+1)   <== RECURSE INTO SELF
+    |           (each recursive call returns a Collection of symbol names,
+    |            which the parent call merges into its own colNames)
+    |-- IF dblRot <> 0 AND colNames.Count >= 1:
+    |     '-- EmitGroup(colNames, dblRot, dictMerged, strTagName)         [modV6Convert]
+    |           |-- reads g_dictSymL/g_dictSymT/g_dictSymW/g_dictSymH for every
+    |           |   child name to compute the union bounding box
+    |           |-- EscapeJson(childName)  (repeated, once per child)      [modV6Helpers]
+    |           |-- NextSymbolName()                                      [modV6Convert]
+    |           |-- FmtDbl(...)  (repeated, for L/T/W/H/Rotation)          [modV6Helpers]
+    |           |-- EnsureSymCapacity()                                   [modV6Convert]
+    |           |-- RegisterSymbol(strGrpName, L,T,W,H)                    [modV6Convert]
+    |           '-- LogMapping(dictMerged, strTagName, "GROUP",
+    |                          STATUS_MIGRATED, strGrpName, note)          [modV6Report]
+    |           (the caller's colNames collapses to just [strGroupName])
+    |
+    '-- every DOEVENTS_EVERY-th (=25) node: Application.StatusBar + DoEvents
+        (cooperative yield so Excel's UI stays responsive on large screens)
+
+
+================================================================================
+ 6. COMPLETE FUNCTION REFERENCE  (by module, in source order)
+================================================================================
+Format per entry:
+    Name(params) -> ReturnType          [Sub if no return type]
+        Purpose   : one line
+        Calls     : callees (this function's own calls)
+        Called by : callers (who invokes this function)
+
+--------------------------------------------------------------------------------
+ modV6Main.bas
+--------------------------------------------------------------------------------
+
+RunMigration()  [Sub]
+    Purpose   : Entry point. Orchestrates the whole 13-step pipeline (section 4).
+    Calls     : InitGlobal, LoadConfig, PromptForHtmFile, InitScreen,
+                ResetCounters, ReadHtmFile, PreParseBehaviors, LoadHtmlDom,
+                ParseScreenDom, CalculateScaleRatio, TraverseFromPage,
+                WritePdixFile, FlushTreeViewSheet, FlushMappingSheet,
+                FlushErrorsSheet, WriteSummarySheet, FinalizeReport,
+                CleanupGlobal, BuildResultMessage
+    Called by : the user (Excel macro launcher / Alt+F8 / button)
+
+ResetCounters()  [Sub]
+    Purpose   : Zero every counter/index; (re)create the 4 symbol-registry
+                dictionaries (g_dictSymL/T/W/H) used by EmitGroup.
+    Calls     : (none -- direct global assignment + CreateObject("Scripting.Dictionary"))
+    Called by : RunMigration (Step 2)
+
+BuildResultMessage() -> String
+    Purpose   : Formats the final "Migration finished..." summary popup text.
+    Calls     : (none -- string formatting over g_lngStat*/g_str* globals)
+    Called by : RunMigration (final MsgBox)
+
+--------------------------------------------------------------------------------
+ modV6FileIO.bas
+--------------------------------------------------------------------------------
+
+PromptForHtmFile() -> String
+    Purpose   : Show the *.htm file-open dialog.
+    Calls     : Application.GetOpenFilename (Excel built-in)
+    Called by : RunMigration (Step 1)
+
+ReadHtmFile(strPath) -> String
+    Purpose   : Read the HTM file as Windows-1250 text (ADODB.Stream primary,
+                FileSystemObject ANSI as fallback).
+    Calls     : (COM: ADODB.Stream / Scripting.FileSystemObject)
+    Called by : RunMigration (Step 3)
+
+WritePdixFile(dictBgData)  [Sub]
+    Purpose   : Build the PDIX JSON string and write it to g_strPdixPath.
+    Calls     : BuildPdix [modV6Pdix], WriteUtf8
+    Called by : RunMigration (Step 9)
+
+WriteUtf8(strPath, strContent)  [Sub]
+    Purpose   : Write a string to disk as UTF-8 with the BOM stripped, via a
+                two-stream ADODB.Stream copy (text stream -> binary stream,
+                skipping the first 3 BOM bytes).
+    Calls     : (COM: ADODB.Stream x2)
+    Called by : WritePdixFile
+
+--------------------------------------------------------------------------------
+ modV6Dom.bas
+--------------------------------------------------------------------------------
+
+PreParseBehaviors(strHtml) -> Object (Dictionary: lcase(id) -> type string)
+    Purpose   : Hand-scan raw HTML for "<DIV ... id=... BEHAVIOR:...>" before
+                MSHTML strips the BEHAVIOR attribute, so element type survives.
+    Calls     : ExtractAttrValue, ExtractBehaviorType
+    Called by : RunMigration (Step 4) -> result stored in g_dictBehaviors
+
+ExtractAttrValue(strChunk, lngStart) -> String
+    Purpose   : Pull a quoted or unquoted HTML attribute value starting at a
+                given position.
+    Calls     : (none)
+    Called by : PreParseBehaviors
+
+ExtractBehaviorType(strChunk, lngBehStart) -> String
+    Purpose   : Given the position of "BEHAVIOR:", walk from the 1st to the
+                2nd "#" and take the text up to the next ")" as the element
+                type (e.g. "url(#HDXVectorFactory#rect)" -> "rect").
+    Calls     : (none)
+    Called by : PreParseBehaviors, ExtractBehaviorTypeAnywhere [modV6Traversal]
+
+LoadHtmlDom(strHtml) -> Object (MSHTML document)
+    Purpose   : Build an in-process MSHTML DOM via the "htmlfile" COM object.
+    Calls     : (COM: CreateObject("htmlfile"))
+    Called by : RunMigration (Step 5)
+
+ParseScreenDom(objDoc) -> Object (Dictionary: width/height/background-color)
+    Purpose   : Read canvas size + background color from id="Background"
+                (falls back to id="Page"); defaults if absent.
+    Calls     : ParseStylePx (x2) [modV6Helpers], ParseStyleColor [modV6Helpers]
+    Called by : RunMigration (Step 6)
+
+CalculateScaleRatio(dictBg)  [Sub]
+    Purpose   : Compute g_dblScaleRatio = min(PIV_MAX_WIDTH/W, PIV_MAX_HEIGHT/H),
+                the single uniform DCS-pixel -> PIV-unit scale factor used by
+                every converter. Also sets g_dblCanvasW / g_dblCanvasH.
+    Calls     : (none)
+    Called by : RunMigration (Step 6)
+
+--------------------------------------------------------------------------------
+ modV6Traversal.bas
+--------------------------------------------------------------------------------
+
+TraverseFromPage(objDoc)  [Sub]
+    Purpose   : Locate the id="Page" root and start the recursive walk.
+    Calls     : NewPropDict, TraverseNode
+    Called by : RunMigration (Step 8)
+
+TraverseNode(objNode, dictParent, lngDepth) -> Collection (of symbol names)  ** RECURSIVE **
+    Purpose   : Core recursive walker. Classifies the node as LEAF or
+                CONTAINER, converts leaves to symbols, recurses into
+                container children, and applies group-and-rotate.
+    Calls     : MergeProperties, NormalizeRotation [modV6Convert],
+                CountDivChildren, LogTreeNode [modV6Report], ConvertLeaf
+                [modV6Convert], LogMapping [modV6Report], CloneDict
+                [modV6Convert], TagIsDiv, TraverseNode (itself, recursive),
+                EmitGroup [modV6Convert]
+    Called by : TraverseFromPage, TraverseNode (itself)
+
+NewPropDict() -> Object (Dictionary with every property key defaulted)
+    Purpose   : Factory for an empty, fully-keyed property dictionary
+                (id/type/left/top/width/height/rotation/linecolor/... ).
+    Calls     : (none)
+    Called by : TraverseFromPage, MergeProperties
+
+MergeProperties(objNode, dictParent) -> Object (Dictionary)
+    Purpose   : Build this node's effective property set: copy parent's
+                dict, overlay the node's own attributes, resolve % vs px
+                coordinates against the parent's absolute box, accumulate
+                abs_left/abs_top/offset_left/offset_top.
+    Calls     : NewPropDict, ReadOwnProperties, SafeDbl / SafeStr
+                [modV6Helpers], OverrideIfPresent
+    Called by : TraverseNode
+
+OverrideIfPresent(dictDst, dictSrc, strKey)  [Sub]
+    Purpose   : Copy one key from dictSrc into dictDst only if it holds a
+                non-empty string or a non-zero number (keeps parent values
+                where the child left a field at its zero/empty default).
+    Calls     : (none)
+    Called by : MergeProperties (once per tracked property key)
+
+ReadOwnProperties(objNode) -> Object (Dictionary)
+    Purpose   : Read this DOM node's own id/style/hdxproperties/class
+                attributes and parse every field out of them.
+    Calls     : DetectElementType, ParseStylePxUnit x4, ParseHdxNum,
+                ParseHdxStr, ParseStyleFontSize, ParseStyleColorBoundary,
+                ParseHdxTag  (all helpers in [modV6Helpers] except
+                DetectElementType)
+    Called by : MergeProperties
+
+DetectElementType(strId, strHdx, strStyle, strClass) -> String
+    Purpose   : Classify the element's PDIX type via a 4-stage cascade:
+                (0) CSS class "hsc.shape*" -> TYPE_SHAPE [V6-only];
+                (1) g_dictBehaviors lookup (from PreParseBehaviors);
+                (2) inline BEHAVIOR token still present in style;
+                (3) id-prefix heuristic; (4) points-token-count fallback.
+    Calls     : ExtractBehaviorTypeAnywhere, ParseHdxStr [modV6Helpers]
+    Called by : ReadOwnProperties
+
+ExtractBehaviorTypeAnywhere(strInput) -> String
+    Purpose   : Find "BEHAVIOR:" anywhere in a string and delegate to
+                ExtractBehaviorType for the actual token walk.
+    Calls     : ExtractBehaviorType [modV6Dom]
+    Called by : DetectElementType
+
+TagIsDiv(objNode) -> Boolean
+    Purpose   : True if objNode.tagName = "DIV" (case-insensitive).
+    Calls     : (none)
+    Called by : CountDivChildren, TraverseNode (container child loop)
+
+CountDivChildren(objChildren) -> Long
+    Purpose   : Count direct DIV children -- this count is what decides
+                LEAF vs CONTAINER for a node.
+    Calls     : TagIsDiv
+    Called by : TraverseNode
+
+--------------------------------------------------------------------------------
+ modV6Convert.bas
+--------------------------------------------------------------------------------
+
+ConvertLeaf(objNode, dictMerged, strTagName, lngDepth, dblRot) -> String
+    Purpose   : Dispatch a LEAF node to the matching ConvertXxxToSymbol() by
+                its detected type; store the JSON, register its bounding
+                box, log the outcome, and return the symbol's name (or ""
+                for UNSUPPORTED/SKIPPED/ERROR).
+    Calls     : NextSymbolName, ConvertLineToSymbol, ConvertRectToSymbol,
+                ConvertOvalToSymbol, ConvertTextToSymbol,
+                ConvertPolygonToSymbol, ConvertWedgeToSymbol,
+                ConvertShapeToSymbol, EnsureSymCapacity, RegisterSymbol,
+                LogMapping [modV6Report]
+    Called by : TraverseNode
+
+EnsureSymCapacity()  [Sub]
+    Purpose   : Double g_arrSymbols' size (ReDim Preserve) when the write
+                index nears the end of the current allocation.
+    Calls     : (none)
+    Called by : ConvertLeaf, EmitGroup
+
+NextSymbolName() -> String
+    Purpose   : Hand out the next sequential "SymbolN" name (Symbol0 is
+                reserved for the background rectangle).
+    Calls     : (none)
+    Called by : ConvertLeaf, EmitGroup
+
+RegisterSymbol(strName, dblL, dblT, dblW, dblH)  [Sub]
+    Purpose   : Record a symbol's PIV-space bounding box in g_dictSymL/T/W/H
+                so a later ancestor group can compute a union box.
+    Calls     : (none)
+    Called by : ConvertLeaf, EmitGroup
+
+CloneDict(dictSrc) -> Object (shallow Dictionary copy)
+    Purpose   : Shallow-copy a property dictionary (used so a container's
+                children get an independent dict with rotation zeroed).
+    Calls     : (none)
+    Called by : TraverseNode (container branch, before recursing into children)
+
+NormalizeRotation(dblRaw) -> Double
+    Purpose   : Map DCS rotation (0..360, CCW, -1 = "unset") to PDIX
+                rotation (360 - angle, clamped to [0,360), CW).
+    Calls     : (none)
+    Called by : TraverseNode
+
+EmitGroup(colNames, dblRot, dictMerged, strTagName) -> String
+    Purpose   : Wrap a container's already-emitted child symbol names in a
+                PDIX "group" symbol, sized to their union bounding box, and
+                apply the container's own rotation to the group.
+    Calls     : EscapeJson [modV6Helpers], NextSymbolName, FmtDbl
+                [modV6Helpers], EnsureSymCapacity, RegisterSymbol,
+                LogMapping [modV6Report]
+    Called by : TraverseNode (container branch, only if rotated with >=1 child)
+
+ConvertLineToSymbol(d, ByRef strNote) -> String
+    Purpose   : Convert a line (2 points) or polyline (3+ points) leaf to
+                PDIX "line"/"polyline" JSON; computes perpendicular-margin
+                bounding box from stroke width.
+    Calls     : NormalizeColorToRgba, FmtDbl [modV6Helpers], BuildArrowsJson
+    Called by : ConvertLeaf (TYPE_LINE, TYPE_POLYLINE)
+
+ConvertRectToSymbol(d) -> String
+    Purpose   : Convert a rect/roundrect leaf to PDIX "rectangle" JSON from
+                abs_left/abs_top/abs_width/abs_height * scale ratio.
+    Calls     : NormalizeColorToRgba, FmtDbl [modV6Helpers]
+    Called by : ConvertLeaf (TYPE_RECT, TYPE_ROUNDRECT), ConvertOvalToSymbol,
+                ConvertShapeToSymbol
+
+ConvertOvalToSymbol(d) -> String
+    Purpose   : Delegate to ConvertRectToSymbol, then string-replace
+                "rectangle" with "ellipse" in the returned JSON.
+    Calls     : ConvertRectToSymbol
+    Called by : ConvertLeaf (TYPE_OVAL)
+
+ConvertTextToSymbol(d) -> String
+    Purpose   : Convert a text/value leaf to PDIX "statictext" JSON; glyph
+                colour cascades CSS color -> HDX linecolor -> black.
+    Calls     : EscapeJson, NormalizeColorToRgba [modV6Helpers]
+    Called by : ConvertLeaf (TYPE_TEXT, TYPE_VALUE)
+
+BuildArrowsJson(lngStart, lngEnd) -> String
+    Purpose   : Map HDX startarrow/endarrow codes (0/1/2/3) to PDIX
+                {"Start":..,"End":..} arrow-style JSON.
+    Calls     : (none)
+    Called by : ConvertLineToSymbol
+
+ConvertPolygonFromPoints(d, strSymType) -> String
+    Purpose   : Shared core for polygon and wedge: reads 0-100-normalized
+                point pairs, scales to the element's abs box then to PIV
+                space, emits a closed-shape symbol of type strSymType.
+    Calls     : NormalizeColorToRgba, FmtDbl [modV6Helpers]
+    Called by : ConvertPolygonToSymbol, ConvertWedgeToSymbol
+
+ConvertPolygonToSymbol(d) -> String
+    Purpose   : Thin wrapper: ConvertPolygonFromPoints(d, "polygon").
+    Calls     : ConvertPolygonFromPoints
+    Called by : ConvertLeaf (TYPE_POLYGON)
+
+FilterWedgePoints(strPts, strTypes) -> String
+    Purpose   : Strip the degenerate 2nd "m" (move) path segment from a
+                wedge's point-type command string before it's treated as
+                a polygon.
+    Calls     : (none)
+    Called by : ConvertWedgeToSymbol
+
+ConvertWedgeToSymbol(d) -> String
+    Purpose   : Approximate a wedge (arc) shape as a filtered polygon.
+    Calls     : FilterWedgePoints, ConvertPolygonFromPoints
+    Called by : ConvertLeaf (TYPE_WEDGE)
+
+ConvertShapeToSymbol(d, ByRef strNote) -> String        ** V6-ONLY, NEW **
+    Purpose   : HSC .sha shape-library leaf (valve body / GSH nav icon /
+                page-ack button) with no decomposable DOM geometry.
+                Delegates straight to ConvertRectToSymbol for a bounding-
+                box placeholder and sets a Mapping-sheet explanatory note.
+    Calls     : ConvertRectToSymbol
+    Called by : ConvertLeaf (TYPE_SHAPE)
+
+--------------------------------------------------------------------------------
+ modV6Pdix.bas
+--------------------------------------------------------------------------------
+
+BuildPdix(dictBg, strName) -> String
+    Purpose   : Assemble the full PDIX JSON envelope: background symbol +
+                every accumulated g_arrSymbols entry + display metadata
+                (Identities, DisplayProperties, ParentId, etc.).
+    Calls     : SafeDbl [modV6Helpers], NormalizeColorToRgba [modV6Helpers],
+                BuildBackgroundSymbol, LookupScreenDescription [modConfig],
+                EscapeJson [modV6Helpers]
+    Called by : WritePdixFile [modV6FileIO]
+
+BuildBackgroundSymbol(dblW, dblH, strBg) -> String
+    Purpose   : Build the "Symbol0" background rectangle JSON (fixed
+                Left=PIV_LEFT, Top=PIV_TOP, sized to the scaled canvas).
+    Calls     : FmtDbl [modV6Helpers]
+    Called by : BuildPdix
+
+--------------------------------------------------------------------------------
+ modV6Report.bas
+--------------------------------------------------------------------------------
+
+LogTreeNode(dictMerged, strTagName, lngDepth, strRole)  [Sub]
+    Purpose   : Append one row (every node, leaf or container) to the
+                in-memory TreeView buffer.
+    Calls     : EnsureTreeCapacity, SafeStr / SafeDbl [modV6Helpers]
+    Called by : TraverseNode (every node, before leaf/container branch)
+
+LogMapping(dictMerged, strTagName, strRole, strStatus, strSymName, strNote)  [Sub]
+    Purpose   : Append one row to the Mapping buffer; mirror it to the
+                Errors buffer too if status is ERROR/UNSUPPORTED/SKIPPED;
+                stamp the matching TreeView row's Status/Notes columns.
+    Calls     : EnsureMapCapacity, EnsureErrCapacity (conditionally)
+    Called by : ConvertLeaf, EmitGroup, TraverseNode (container branch)
+
+EnsureTreeCapacity()  [Sub]
+    Purpose   : Copy-grow g_arrTreeRows (2D array; ReDim Preserve can't
+                resize a non-last dimension, so this manually copies into
+                a bigger array when nearly full).
+    Calls     : (none)
+    Called by : LogTreeNode
+
+EnsureMapCapacity()  [Sub]
+    Purpose   : Same copy-grow pattern for g_arrMapRows.
+    Calls     : (none)
+    Called by : LogMapping
+
+EnsureErrCapacity()  [Sub]
+    Purpose   : Same copy-grow pattern for g_arrErrRows.
+    Calls     : (none)
+    Called by : LogMapping
+
+FlushTreeViewSheet()  [Sub]
+    Purpose   : One bulk array-write of the TreeView buffer to the TreeView
+                sheet, then apply formatting.
+    Calls     : ApplyTreeViewFormatting
+    Called by : RunMigration (Step 10)
+
+FlushMappingSheet()  [Sub]
+    Purpose   : One bulk array-write of the Mapping buffer to the Mapping
+                sheet, then apply formatting.
+    Calls     : ApplyMappingFormatting
+    Called by : RunMigration (Step 10)
+
+FlushErrorsSheet()  [Sub]
+    Purpose   : One bulk array-write of the Errors buffer to the Errors
+                sheet, then apply formatting.
+    Calls     : ApplyMappingFormatting
+    Called by : RunMigration (Step 10)
+
+WriteSummarySheet()  [Sub]
+    Purpose   : Write the Summary sheet's Metric/Value rows directly from
+                globals (paths, config values, node/status counters,
+                migration rate %). No sub-calls -- direct Cells().Value writes.
+    Calls     : (none)
+    Called by : RunMigration (Step 10)
+
+ApplyTreeViewFormatting()  [Sub]
+    Purpose   : Color each TreeView row by its Status column, autofit A:Q.
+    Calls     : ColorRowByStatus
+    Called by : FlushTreeViewSheet
+
+ApplyMappingFormatting(sh, lngRows)  [Sub]
+    Purpose   : Color each Mapping/Errors row by its Status column, autofit A:I.
+    Calls     : ColorRowByStatus
+    Called by : FlushMappingSheet, FlushErrorsSheet
+
+ColorRowByStatus(rngRow, strStat)  [Sub]
+    Purpose   : Set a row's Interior.Color based on MIGRATED / CONTAINER /
+                UNSUPPORTED / SKIPPED / ERROR.
+    Calls     : (none)
+    Called by : ApplyTreeViewFormatting, ApplyMappingFormatting
+
+--------------------------------------------------------------------------------
+ modV6Helpers.bas   (leaf module -- calls nothing else in the engine)
+--------------------------------------------------------------------------------
+
+FmtDbl(dbl) -> String
+    Purpose   : Double -> string with a PERIOD decimal separator, regardless
+                of the Windows locale (fixes Slovak/Czech comma-decimal bug).
+    Called by : nearly every ConvertXxxToSymbol / EmitGroup / BuildPdix /
+                BuildBackgroundSymbol JSON assembly line.
+
+SafeStr(varV) -> String
+    Purpose   : Null/Empty-safe CStr().
+    Called by : throughout modV6Traversal, modV6Report, modV6Convert.
+
+SafeDbl(varV) -> Double
+    Purpose   : Null/non-numeric-safe CDbl(), also comma-to-period tolerant.
+    Called by : throughout modV6Traversal, modV6Convert, modV6Pdix.
+
+SafeLng(varV) -> Long
+    Purpose   : Null/non-numeric-safe CLng().
+    Called by : ConvertLineToSymbol (startarrow/endarrow).
+
+ParseStylePx(strStyle, strProp) -> Double
+    Purpose   : Pull "<prop>:<number>px" out of an inline CSS style string.
+    Called by : ParseScreenDom [modV6Dom].
+
+ParseStylePxUnit(strStyle, strProp, ByRef strUnit) -> Double
+    Purpose   : Like ParseStylePx but also reports whether the value's unit
+                was "px" or "%".
+    Called by : ReadOwnProperties [modV6Traversal] (left/top/width/height).
+
+ParseStyleColor(strStyle, strProp) -> String
+    Purpose   : Pull a raw "<prop>:<value>;" substring (no boundary check).
+    Called by : ParseScreenDom [modV6Dom] (background-color).
+
+ParseStyleColorBoundary(strStyle, strProp) -> String
+    Purpose   : Boundary-safe property read -- won't match "color" inside
+                "background-color". Filters out "something"/"inherit".
+    Called by : ParseStyleFontSize, ReadOwnProperties [modV6Traversal] (color).
+
+ParseStyleFontSize(strStyle) -> Double
+    Purpose   : Read CSS font-size; pt used as-is, px scaled by 0.75.
+    Calls     : ParseStyleColorBoundary
+    Called by : ReadOwnProperties [modV6Traversal].
+
+ParseHdxStr(strHdx, strName) -> String
+    Purpose   : Pull "<name>:<value>;" out of an hdxproperties attribute string.
+    Called by : ReadOwnProperties / DetectElementType [modV6Traversal],
+                ParseHdxNum, ParseHdxTag.
+
+ParseHdxNum(strHdx, strName) -> Double
+    Purpose   : ParseHdxStr + comma-to-period + numeric conversion.
+    Calls     : ParseHdxStr
+    Called by : ReadOwnProperties [modV6Traversal].
+
+ParseHdxTag(strHdx) -> String
+    Purpose   : Build a "PointName.Parameter"-style DCS tag string from
+                hdxproperties (PointName/PV/OP + PointParameter/Parameter).
+    Calls     : ParseHdxStr (x4)
+    Called by : ReadOwnProperties [modV6Traversal].
+
+NormalizeColorToRgba(strIn) -> String
+    Purpose   : Normalize #RGB/#RRGGBB/rgb()/rgba()/named CSS colors to a
+                canonical "rgba(r,g,b,a)" string.
+    Called by : ConvertLineToSymbol, ConvertRectToSymbol, ConvertTextToSymbol,
+                ConvertPolygonFromPoints, BuildPdix [modV6Pdix].
+
+EscapeJson(strIn) -> String
+    Purpose   : Escape backslash/quote/CR/LF/tab for safe embedding in a
+                JSON string literal.
+    Called by : ConvertTextToSymbol, EmitGroup, BuildPdix [modV6Pdix].
+
+--------------------------------------------------------------------------------
+ modConfig.bas   (version-agnostic companion; shared by V4/V5/V6)
+--------------------------------------------------------------------------------
+
+LoadConfig()  [Sub]
+    Purpose   : Read Inputs/Screens/Styles/HDX sheets from ThisWorkbook;
+                any missing sheet just falls back to hardcoded defaults for
+                that category (migration still runs).
+    Calls     : SetDefaults, SheetExists, ReadInputsSheet, ReadScreensSheet,
+                ReadPropSheet (x2, for Styles then HDX)
+    Called by : RunMigration (Step 0b)
+
+ReadInputsSheet(sh)  [Private Sub]
+    Purpose   : Parse the Inputs sheet's key-value rows into g_dbl*/g_str*
+                config globals (font size conv, PI prefix, unit prefixes, etc).
+    Calls     : LastRow, SafeCfgDbl
+    Called by : LoadConfig
+
+ReadScreensSheet(sh)  [Private Sub]
+    Purpose   : Parse the Screens sheet into g_dictScreensSK / g_dictScreensEN
+                (screen id -> localized description).
+    Calls     : LastRow
+    Called by : LoadConfig
+
+ReadPropSheet(sh, dictDef, dictInh)  [Private Sub]
+    Purpose   : Generic reader for the Styles/HDX sheet layout (property name,
+                default value, inherit flag) into the passed-in dictionaries.
+    Calls     : LastRow
+    Called by : LoadConfig (once for Styles, once for HDX)
+
+LookupScreenDescription(strId) -> String
+    Purpose   : screen id -> EN description, falling back to SK, falling
+                back to the raw id. Used for the PDIX display "Name" field.
+    Calls     : (none)
+    Called by : BuildPdix [modV6Pdix]
+
+HdxInherits(strProp) -> Boolean
+    Purpose   : Whether an HDX property cascades parent->child by default.
+    Calls     : (none)
+    Called by : NOT CALLED anywhere in the V6 engine -- a public helper kept
+                for callers that want to query inheritance rules; the
+                current MergeProperties/ReadOwnProperties flow does its own
+                fixed override logic instead (see OverrideIfPresent).
+
+StyleInherits(strProp) -> Boolean
+    Purpose   : Same as HdxInherits but for the CSS Styles sheet.
+    Calls     : (none)
+    Called by : NOT CALLED anywhere in the V6 engine (same status as HdxInherits).
+
+SetDefaults()  [Private Sub]
+    Purpose   : Hardcoded fallback values for every config global, plus
+                fresh empty dictionaries.
+    Calls     : NewDict (x6)
+    Called by : LoadConfig
+
+NewDict() -> Object  [Private]
+    Purpose   : CreateObject("Scripting.Dictionary") with CompareMode=TextCompare.
+    Called by : SetDefaults
+
+SheetExists(wb, strName) -> Boolean  [Private]
+    Purpose   : Safe worksheet-exists check (On Error Resume Next probe).
+    Called by : LoadConfig
+
+LastRow(sh) -> Long  [Private]
+    Purpose   : Last used row in column A of a sheet.
+    Called by : ReadInputsSheet, ReadScreensSheet, ReadPropSheet
+
+SafeCfgDbl(strV) -> Double  [Private]
+    Purpose   : Comma-to-period-tolerant numeric parse for config values.
+    Called by : ReadInputsSheet
+
+--------------------------------------------------------------------------------
+ modInit_V4.bas   (version-agnostic companion; shared by V4/V5/V6)
+--------------------------------------------------------------------------------
+
+InitGlobal()  [Sub]
+    Purpose   : Per-run setup: capture ThisWorkbook, save/override Excel
+                runtime settings for batch speed, start the elapsed-time timer.
+    Calls     : SaveExcelSettings, ConfigureExcelForBatch
+    Called by : RunMigration (Step 0)
+
+InitScreen(strHtmPath)  [Sub]
+    Purpose   : Per-screen setup once the HTM is known: build the dated
+                output folder, compute final .pdix/.xlsx paths, create the
+                Report workbook.
+    Calls     : CreateReportWorkbook
+    Called by : RunMigration (Step 2)
+
+FinalizeReport()  [Sub]
+    Purpose   : Activate the Summary sheet, SaveAs the Report workbook to
+                its final path, close it.
+    Calls     : (none beyond Workbook/Worksheet COM calls)
+    Called by : RunMigration (Step 12)
+
+CleanupGlobal()  [Sub]
+    Purpose   : Idempotent teardown -- close the Report workbook if still
+                open (without saving), restore Excel runtime settings.
+    Calls     : RestoreExcelSettings
+    Called by : RunMigration (Step 13, and both the Cleanup/ErrHandler paths)
+
+SaveExcelSettings()  [Private Sub]
+    Purpose   : Snapshot ScreenUpdating/EnableEvents/DisplayAlerts/Calculation
+                before batch mode changes them.
+    Called by : InitGlobal
+
+ConfigureExcelForBatch()  [Private Sub]
+    Purpose   : Turn off screen updates/events/alerts, set manual calc, wait
+                cursor, initial status bar text.
+    Called by : InitGlobal
+
+RestoreExcelSettings()  [Private Sub]
+    Purpose   : Put back whatever SaveExcelSettings captured (or safe
+                defaults if nothing was saved).
+    Called by : CleanupGlobal
+
+CreateReportWorkbook()  [Private Sub]
+    Purpose   : New blank workbook, trimmed to exactly 4 sheets (Summary,
+                Errors, Mapping, TreeView), each headered.
+    Calls     : WriteSummaryHeaders, WriteMappingHeaders (x2), WriteTreeViewHeaders
+    Called by : InitScreen
+
+EnsureSheet(strName) -> Worksheet
+    Purpose   : Look up (or create) a worksheet by name in the Report
+                workbook (or ThisWorkbook if no Report workbook is open yet).
+    Calls     : (none)
+    Called by : NOT CALLED anywhere in the V6 pipeline -- kept as a public
+                utility for ad-hoc/manual use; CreateReportWorkbook builds
+                the 4 sheets directly instead.
+
+WriteTreeViewHeaders(sh)  [Private Sub]
+    Purpose   : Write the 17-column TreeView header row + styling.
+    Called by : CreateReportWorkbook
+
+WriteMappingHeaders(sh)  [Private Sub]
+    Purpose   : Write the 9-column Mapping/Errors header row + styling.
+    Called by : CreateReportWorkbook (once for Errors sheet, once for Mapping sheet)
+
+WriteSummaryHeaders(sh)  [Private Sub]
+    Purpose   : Write the Summary sheet title + Metric/Value header row;
+                set column widths.
+    Called by : CreateReportWorkbook
+
+
+================================================================================
+ 7. KEY GLOBAL STATE THREADED THROUGH THE PIPELINE  (modV6Globals.bas + companions)
+================================================================================
+VBA has no return-by-reference call chains for this much shared state, so the
+engine passes some data as function parameters (dictMerged property dicts,
+Collections of symbol names) and some as Public globals. The globals that
+matter most for understanding data flow:
+
+  g_dblScaleRatio        Uniform DCS-pixel -> PIV-unit scale factor.
+                         Set once (CalculateScaleRatio), read by every
+                         ConvertXxxToSymbol.
+  g_dictBehaviors        id -> element type, built once by PreParseBehaviors,
+                         read by DetectElementType for every node.
+  g_arrSymbols()         Growable array of finished symbol JSON strings;
+                         appended by ConvertLeaf/EmitGroup, joined by BuildPdix.
+  g_lngSymIdx            Next write index into g_arrSymbols.
+  g_lngNameCtr           Running "SymbolN" counter (NextSymbolName).
+  g_dictSymL/T/W/H       name -> PIV bounding box, written by RegisterSymbol,
+                         read by EmitGroup to compute a parent group's union box.
+  g_dblLastL/T/W/H       Scratch: the leaf just converted stashes its own
+                         bounding box here; ConvertLeaf reads it right after
+                         calling the converter (avoids re-parsing JSON).
+  g_strCurName           The "SymbolN" name the in-flight ConvertXxxToSymbol
+                         call should bake into its JSON (set by ConvertLeaf
+                         just before dispatch).
+  g_arrTreeRows/MapRows/ErrRows()  In-memory 2D buffers for the 3 audit
+                         sheets; filled by LogTreeNode/LogMapping during
+                         traversal, bulk-written once by the Flush*Sheet subs.
+  g_lngStatNodes/Containers/Leaves/Migrated/Unsupported/Skipped/Errors
+                         Aggregate counters, incremented throughout
+                         TraverseNode/ConvertLeaf/EmitGroup, read by
+                         WriteSummarySheet and BuildResultMessage.
+  g_strOutputDir/SourceHtm/PdixPath/ReportPath   Path bookkeeping set by
+                         InitScreen, read by WritePdixFile/WriteSummarySheet/
+                         BuildResultMessage.
+  g_shTreeView/Mapping/Summary/Errors  Worksheet object handles into the
+                         Report workbook, set by CreateReportWorkbook.
+
+
+================================================================================
+ 8. BUILD VARIANTS
+================================================================================
+
+  COMBINED   src/combined/MigrationToolV6_AllInOne.bas
+             All 11 modules' procedures fused into a single .bas file.
+             Same function names, same call graph as above. Import this ONE
+             file for the simplest "File -> Import" deployment.
+
+  MODULAR    src/modular/modV6*.bas + modConfig.bas + modInit_V4.bas (11 files)
+             The same procedures split one-module-per-concern (used as the
+             reference for this document). Import all 11 for editing/review.
+
+  Never mix Combined and Modular, or V5/V6, in the same VBA project --
+  duplicate procedure names collide.
+
+
+================================================================================
+ 9. VERSION DIFFERENCES  (V4 -> V5 -> V6)
+================================================================================
+
+V4 -> V5 (see ANALYSIS.md section 5 "Known V5 Bugs Fixed" for the full list):
+  - TraverseNode changed from a Sub to a Function As Collection so a
+    container could hand its children's symbol names back to its parent
+    (this is what makes group-and-rotate possible at all).
+  - ConvertLeaf changed from a Sub to a Function As String for the same reason.
+  - Added polygon/roundrect/wedge conversion, fixed statictext SymbolType,
+    fixed %-coordinate handling, fixed color-property substring collisions,
+    added the group-and-rotate model (EmitGroup).
+
+V5 -> V6 (see ANALYSIS.md section 0 and src/modular/README.md for the full
+write-up). Exactly 3 modules changed, everything else is byte-identical to V5:
+  - modV6Globals.bas   : new constant TYPE_SHAPE = "shape".
+  - modV6Traversal.bas : ReadOwnProperties now also reads the node's CSS
+                         class; DetectElementType gained "Stage 0" (class
+                         starts with "hsc.shape" -> TYPE_SHAPE), running
+                         BEFORE the BEHAVIOR-token cascade, because
+                         shapelink's BEHAVIOR string has an extra leading
+                         token that breaks the generic 2-hash parse in
+                         ExtractBehaviorType.
+  - modV6Convert.bas   : new ConvertShapeToSymbol() (bounding-box rectangle
+                         placeholder + Mapping note); ConvertLeaf gained a
+                         "Case TYPE_SHAPE" dispatch branch.
+  Rationale: composite shapelink objects (most of them) already migrated
+  correctly under V5 because containers never dispatch on their own type --
+  only the TreeView/Mapping "Type" column was wrong. The real gap was LEAF
+  shapelinks (a bare <INPUT type=button> with no DIV children, e.g.
+  page-nav / alarm-ack buttons) -- V5 dropped these as UNSUPPORTED; V6 emits
+  a placeholder rectangle for them instead.
+
+Still deferred in V6 (not implemented, same as V5 -- see ANALYSIS.md section 4):
+  - "value" symbols with live PI data bindings (TYPE_VALUE currently renders
+    as static text, no DataSources binding chain parsed).
+  - "verticalgauge" symbols.
+  - "Multistates" (dynamic PI-tag-driven colour from ondatachange VBScript).
+
+
+================================================================================
+ 10. WORKED EXAMPLE -- TRACING ONE ELEMENT END TO END
+================================================================================
+A concrete DCS rectangle DIV, e.g. <DIV id="rect007" style="left:10px;
+top:20px;width:100px;height:40px" hdxproperties="fillcolor:#ff0000;">,
+with 0 DIV children, flows through the pipeline like this:
+
+  TraverseNode(objThisDiv, dictParentProps, depth)
+    -> MergeProperties -> ReadOwnProperties -> DetectElementType
+         ("rect007" id-prefix "rect" -> TYPE_RECT, Stage 3)
+    -> CountDivChildren = 0  => LEAF
+    -> LogTreeNode(...)                                  [row added to TreeView]
+    -> ConvertLeaf(objThisDiv, dictMerged, "DIV", depth, rot=0)
+         -> NextSymbolName() -> "Symbol42" (say)
+         -> Case TYPE_RECT -> ConvertRectToSymbol(dictMerged)
+              -> dblX = PIV_LEFT + abs_left*scale ; dblY, dblW, dblH similarly
+              -> NormalizeColorToRgba("#ff0000") -> "rgba(255,0,0,1)"
+              -> FmtDbl(...) for every numeric field
+              -> returns {"Name":"Symbol42","SymbolType":"rectangle",...}
+         -> EnsureSymCapacity() ; g_arrSymbols(idx) = json ; g_lngSymIdx++
+         -> RegisterSymbol("Symbol42", L,T,W,H)            [for any ancestor group]
+         -> LogMapping(..., "LEAF", "MIGRATED", "Symbol42", "")
+              [row added to Mapping sheet; TreeView row's Status stamped MIGRATED]
+    -> ConvertLeaf returns "Symbol42" to TraverseNode
+    -> TraverseNode returns Collection{"Symbol42"} to ITS parent
+         (the parent, if a container, folds this name into its own colNames;
+         if the parent is itself rotated, "Symbol42" ends up inside that
+         parent's EmitGroup "Children" array instead of the top-level list)
+  ...
+  Eventually, at Step 9: BuildPdix() joins g_arrSymbols (which now includes
+  the "Symbol42" JSON) with the background symbol into the final PDIX
+  document, written to disk by WriteUtf8().
+
+================================================================================
+ END OF DOCUMENT
+================================================================================
