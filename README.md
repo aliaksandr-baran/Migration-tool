@@ -30,6 +30,18 @@ The files directly under `src/` (`MigrationTool_V6_FULL.bas` + `modConfig.bas` +
 `modInit_V4.bas`) are the original V6 source the two builds are generated from.
 (`MigrationTool_V5_FULL.bas` is the equivalent V5 source, preserved as-is.)
 
+### Experimental: legacy-style parser
+
+`src/experimental/V6_IEParser/` is a **test-only**, unofficial third variant
+that swaps V6's DOM-acquisition layer for the live-IE automation the
+original ProcessBook-SDK tool used (`archive/legacy/`), instead of the
+in-process MSHTML (`CreateObject("htmlfile")`) the two build variants above
+use. Same `.pdix` output contract and capability matrix as V6 — only how
+the DOM is obtained changes. See `ANALYSIS.md` §9 for the full comparison
+and `src/experimental/V6_IEParser/README.md` for assembly steps and known
+risks. Not verified end-to-end (no Windows/Excel/IE available to test
+against) — read the risks section before relying on it.
+
 ## Quick Start (V6)
 
 **Combined build (simplest):**
@@ -60,6 +72,7 @@ src/                              Active VBA source code
   modInit_V4.bas                  Output folder + Report.xlsx creation
   combined/                       Build A: single-module fusion (1 file per version)
   modular/                        Build B: one module per concern (9 engine + 2 shared, per version)
+  experimental/V6_IEParser/       Test-only: V6 with legacy's live-IE parser instead of MSHTML (see ANALYSIS.md §9)
 
 config/
   Experion.xlsx                   Configuration workbook
